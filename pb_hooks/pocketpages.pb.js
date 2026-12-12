@@ -1,4 +1,4 @@
-require('pocketpages')
+const pocketpages = require(`${__hooks}/lib/vendor/pocketpages.js`)
 
 // General 404 handler for routes that do not resolve to any valid page
 routerUse((e) => {
@@ -51,5 +51,5 @@ routerUse((e) => {
         header: e.request?.header,
     };
 
-    require("pocketpages").MiddlewareHandler(customEvent);
+    pocketpages.MiddlewareHandler(customEvent);
 });

@@ -1,14 +1,20 @@
 module.exports = function (api) {
+    const jsSdkPlugin = require(`${__hooks}/lib/vendor/pocketpages-plugin-js-sdk.js`);
+    const ejsPlugin = require(`${__hooks}/lib/vendor/pocketpages-plugin-ejs.js`);
     return {
         plugins: [
             {
                 name: 'pocketpages-plugin-js-sdk',
+                fn: jsSdkPlugin.default ?? jsSdkPlugin,
                 options: {
                     // Use the regular SDK instead of JSVM
                     sdk: 'pocketbase',
                 },
             },
-            'pocketpages-plugin-ejs',
+            {
+                name: 'pocketpages-plugin-ejs',
+                fn: ejsPlugin.default ?? ejsPlugin,
+            },
             {
                 name: 'status-responder',
                 fn: () => ({
