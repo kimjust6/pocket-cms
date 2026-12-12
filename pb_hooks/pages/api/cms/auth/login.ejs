@@ -1,0 +1,58 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { verifyTotp } = require(`${__hooks}/lib/cms/auth.js`)
+    const { getMethod, getBody, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const body = getBody(request)
+        const email = body && body.email ? String(body.email).trim().toLowerCase() : ''
+        const password = body && body.password ? String(body.password) : ''
+        if (!email || !password) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_PAYLOAD, 'Email and password are required', 400))
+        }
+
+        let rec = null
+        try {
+            rec = $app.findAuthRecordByEmail(CMS_COLLECTIONS.USERS, email)
+        } catch (_) {}
+
+        if (!rec || !rec.validatePassword(password)) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_CREDENTIALS, 'Invalid user credentials', 401))
+        }
+
+        const status = rec.getString('status')
+        if (status && status !== 'active' && status !== 'invited') {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'User account is suspended or inactive', 403))
+        }
+
+        const tfaSecret = rec.getString('tfa_secret')
+        if (tfaSecret) {
+            if (!body.otp) {
+                return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_OTP, 'TFA OTP code required', 401))
+            }
+            if (!verifyTotp(tfaSecret, body.otp)) {
+                return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_OTP, 'Invalid TFA OTP code', 401))
+            }
+        }
+
+        try {
+            rec.set('last_access', new Date().toISOString())
+            if (status === 'invited') rec.set('status', 'active')
+            $app.save(rec)
+        } catch (_) {}
+
+        const token = rec.newAuthToken()
+        response.json(200, {
+            data: {
+                access_token: token,
+                refresh_token: token,
+                expires: 900000,
+                user: recordToObj(rec),
+            },
+        })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

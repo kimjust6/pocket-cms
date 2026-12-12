@@ -1,7 +1,7 @@
 {
-  "name": "justins-blog",
+  "name": "pocket-cms",
   "private": true,
-  "version": "0.0.2",
+  "version": "1.0.0",
   "scripts": {
     "dev": "node scripts/build-js.mjs && concurrently \"tailwindcss -i ./pb_hooks/pages/app.tailwind.css -o ./pb_hooks/pages/app.css --minify --watch\" \"pocketbase serve --dir=pb_data --http=127.0.0.1:8090 --dev\"",
     "start": "npm run build && pocketbase serve --dir=pb_data --http=127.0.0.1:8090 --dev",
@@ -14,13 +14,14 @@
     "login": "npx phio login",
     "update": "pocketbase update",
     "typegen": "node scripts/typegen.mjs",
-    "check": "node -c pb_hooks/main.pb.js && node -c pb_hooks/pages/+middleware.js && for f in pb_hooks/pages/utils/*.js pb_public/js/api.js pb_public/js/composables.js pb_public/js/app.js pb_public/js/components.js pb_public/js/app.bundle.min.js pb_public/sw.js; do node -c \"$f\" || exit 1; done",
+    "check": "node -c pb_hooks/main.pb.js && node -c pb_hooks/pages/+middleware.js && for f in pb_hooks/lib/cms/*.js pb_hooks/pages/utils/*.js pb_migrations/1796000001_create_cms_system_collections.js pb_public/admin/*.js pb_public/js/api.js pb_public/js/composables.js pb_public/js/app.js pb_public/js/components.js pb_public/js/app.bundle.min.js pb_public/sw.js; do node -c \"$f\" || exit 1; done",
+    "cms:import": "node scripts/import-directus.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test tests/*.test.js",
     "postinstall": "node scripts/patch-phio.mjs"
   },
-  "description": "Justin's personal blog using PocketPages and DaisyUI.",
+  "description": "PocketCMS - Directus-inspired headless CMS & Admin Panel built on PocketBase, PocketPages EJS, and Vue.js 3.",
   "author": {
     "name": "Justin Kim",
     "github": "kimjust6"

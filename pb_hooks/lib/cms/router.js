@@ -3,7 +3,7 @@ const { createCmsError, sendCmsError } = require('./errors.js');
 const { compileDirectusFilterToPb } = require('./filter.js');
 const { checkCollectionPermission, applyFieldAllowlist, validateRecordAgainstRule, resolveUserAccess } = require('./permissions.js');
 const { listCollections, createCollection, updateCollection, deleteCollection, listFields, createField, deleteField, snapshotSchema, diffSchema } = require('./schema.js');
-const { computeDelta, logActivityAndRevision, promoteVersion } = require('./activity.js');
+const { computeDelta, logActivityAndRevision, promoteVersion, notifyCommentMentions } = require('./activity.js');
 const { runFlow, triggerFlowsForEvent, registerScheduledFlows } = require('./flows.js');
 const { runAggregateQuery, parseCsvToObjects } = require('./aggregate.js');
 
@@ -601,6 +601,9 @@ function registerCmsHooks() {
                 data,
                 delta: data,
             });
+            if (colName === CMS_COLLECTIONS.COMMENTS) {
+                notifyCommentMentions(data);
+            }
             triggerFlowsForEvent('items.create', colName, { collection: colName, key: e.record.id, payload: data }, null);
         } catch (_) {}
     });

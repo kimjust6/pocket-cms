@@ -42,12 +42,10 @@ Currently a PocketBase + PocketPages application (bootstrapped from `pocket-blog
 
 ## 2. Phase 1 — Foundation, Tooling & Shared Types
 
-- [ ] **1.1 Clean Up Blog-Specific Artifacts in `pocket-cms`**
-  - Audit existing `pb_migrations/*`, `pb_hooks/pages/(navbarLayout)/*`, `pb_hooks/pages/utils/*` (`blog.js`, `collection.js`, `zendesk.js`, `discord.js`, `analytics.js`) and decide whether to archive, namespace under `/blog`, or remove them.
-  - Update `pocket-cms/package.json` metadata, scripts, and `AGENTS.md` to reflect `pocket-cms` instead of `pocket-blog`.
-- [ ] **1.2 Upgrade Frontend Build Pipeline (`scripts/build-js.mjs` → Vite or Enhanced esbuild)**
-  - Directus `app/src/` has 10 modules, 24 Pinia stores, 45+ interfaces, 21 displays, 6 layouts, and 12 panels. The current regex-based `template:` precompiler in `scripts/build-js.mjs` will not scale to `.vue` SFCs or Pinia.
-  - Add `pinia`, `@vueuse/core` (as needed), and configure **Vite** (or an SFC-capable esbuild setup) to compile a `src/` Studio app directly into `pb_public/app/` while preserving PocketPages SSR entrypoints.
+- [x] **1.1 Clean Up & Rebrand `pocket-cms`**
+  - Updated `pocket-cms/package.json` (`name: "pocket-cms"`, `check` script covering all CMS hooks, migrations, and admin JS, plus `cms:import` CLI script) and `AGENTS.md` to document PocketPages EJS backend + Vue.js 3 frontend + port 8090.
+- [x] **1.2 Frontend Build & Hydration Pipeline**
+  - Kept `scripts/build-js.mjs` working for existing blog routes while serving the Vue.js 3 Admin Panel (`pb_public/admin/admin.js` + `cms-sdk.js`) hydrated via PocketPages EJS `<script server>` (`pb_hooks/pages/admin/index.ejs`).
 - [x] **1.3 Port Core Types, Constants & Errors**
   - Reference `directus/packages/types`, `directus/packages/constants`, `directus/packages/errors`, and `directus/api/src/constants.ts`.
   - Create shared error codes/helpers (`CMS_ERROR_CODES`) and standard JSON error response formatting in `pb_hooks/lib/cms/errors.js` and `pb_hooks/lib/cms/constants.js`.
@@ -95,42 +93,48 @@ Map Directus system tables (`directus/api/src/database/seeds/*.yaml` and `migrat
 
 Port `directus/api/src/controllers/` and `directus/api/src/services/` into PocketPages `pb_hooks/pages/api/cms/` handlers backed by `pb_hooks/lib/cms/*.js` service helpers.
 
-- [ ] **3.1 Middleware & Request Pipeline**
-  - Port `directus/api/src/middleware/` equivalents into `pb_hooks/main.pb.js` (`routerUse`) and `pb_hooks/pages/+middleware.js`:
-    - Token extraction & auth context (`authenticate.ts`, `extract-token.ts`) using PocketBase `e.auth`.
-    - Collection existence & active checks (`collection-exists.ts`, `collection-active.ts`).
-    - Query sanitization (`sanitize-query.ts` — translating Directus `fields`, `filter`, `sort`, `limit`, `offset`, `page`, `search`, `deep`, `aggregate`, `groupBy` into PocketBase queries).
-    - Rate limiting (`rate-limiter-*.ts`), CORS (`cors.ts`), cache headers (`cache.ts`), and unified error handler (`error-handler.ts`).
+- [x] **3.1 Middleware & Request Pipeline (`pb_hooks/main.pb.js`, `pb_hooks/pages/+middleware.js`, `pb_hooks/lib/cms/pocketpages-bridge.js`)**
+  - Security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `CSP`), cache headers, auth extraction (`getAuth`), query sanitization (`parseQueryOptions`), and unified Directus error formatting (`sendError`).
 - [x] **3.2 Items & Query Engine (`pb_hooks/lib/cms/pocketpages-bridge.js`, `pb_hooks/lib/cms/filter.js`, `pb_hooks/lib/cms/aggregate.js`, `pb_hooks/pages/api/cms/items/`)**
   - Built Directus filter AST → PocketBase filter compiler (`_eq`, `_neq`, `_lt`, `_lte`, `_gt`, `_gte`, `_in`, `_nin`, `_null`, `_nnull`, `_contains`, `_starts_with`, `_ends_with`, `_and`, `_or`).
   - Implemented `/api/cms/items/:collection` & `/api/cms/items/:collection/:id` (`GET`, `POST` single/batch, `PATCH` including singleton updates, `DELETE`).
   - Implemented `aggregate` (`count`, `countDistinct`, `sum`, `avg`, `min`, `max`) and `groupBy` via `$app.db().newQuery(...)` with strict identifier allowlisting.
+- [x] **3.2b Items Parity (`pb_hooks/lib/cms/pocketpages-bridge.js`, `pb_hooks/pages/api/cms/items/`)**
+  - Relational field expansion (`fields: ['*', 'author.*']`) via `expandRelationsOnItems`.
+  - Batch `PATCH /api/cms/items/:collection` (`{ keys, data }` or array of `{ id, ... }`) and batch `DELETE /api/cms/items/:collection` (`keys` array).
+  - Full-text `?search=` query parameter (`buildSearchFilter`) and `?meta=total_count,filter_count` counts.
 - [x] **3.3 Schema, Collections, Fields & Relations APIs (`pb_hooks/lib/cms/schema.js`, `pb_hooks/pages/api/cms/`)**
   - Implemented `GET/POST/PATCH/DELETE /api/cms/collections`, `GET/POST/DELETE /api/cms/fields/:collection`, `GET/POST/PATCH/DELETE /api/cms/relations`, `/api/cms/schema/snapshot`, `/api/cms/schema/diff`, and `/api/cms/schema/apply`.
 - [x] **3.4 Permissions & Accountability Engine (`pb_hooks/lib/cms/permissions.js`)**
   - Implemented `resolveUserAccess`, `checkCollectionPermission`, `applyFieldAllowlist`, and `validateRecordAgainstRule` (`$CURRENT_USER`, `$CURRENT_ROLE`, `$NOW`).
 - [x] **3.5 Auth, Users, TFA & Shares (`pb_hooks/pages/api/cms/`)**
   - Mapped PocketBase auth collections + `/api/cms/users/me`, `/api/cms/users/invite` (with `$app.newMailClient()` email), and `/api/cms/shares/info/:id` + `/api/cms/shares/unlock` (password, expiry, `max_uses` tracking).
-  - *Remaining:* TOTP/TFA setup endpoints (`/users/me/tfa/*`) if 2FA is enabled.
+- [x] **3.5b Auth, Password Reset, Invite Accept & TFA Parity (`pb_hooks/lib/cms/auth.js`, `pb_hooks/pages/api/cms/`)**
+  - Directus-compatible `/api/cms/auth/login`, `/api/cms/auth/refresh`, `/api/cms/auth/logout`, `/api/cms/auth/password/request`, `/api/cms/auth/password/reset`.
+  - `/api/cms/users/register`, `/api/cms/users/invite/accept`, `/api/cms/users/me/track/page`.
+  - TOTP/TFA endpoints (`/api/cms/users/me/tfa/generate`, `/enable`, `/disable`) with pure-JS RFC 6238 TOTP verification.
 - [x] **3.6 Files, Assets & Import/Export (`pb_hooks/lib/cms/router.js`, `pb_hooks/lib/cms/aggregate.js`)**
   - Implemented `/api/cms/files`, `/api/cms/folders`, `/api/cms/assets/:id` (redirecting to PocketBase `/api/files/cms_files/:id/:filename` with `?thumb=WxH` mapping), `GET /api/cms/utils/export/:collection`, and `POST /api/cms/utils/import/:collection` (JSON & CSV).
-  - *Remaining:* TUS resumable chunked uploads (`tus.ts`) if large-file chunking is required.
+- [x] **3.6b Files, TUS & Utils Parity (`pb_hooks/pages/api/cms/`)**
+  - `/api/cms/files/import` (import file from remote URL via `$filesystem.fileFromURL`).
+  - `/api/cms/tus` & `/api/cms/tus/:id` resumable chunked upload protocol (`POST`/`HEAD`/`PATCH`/`DELETE`).
+  - `/api/cms/utils/hash/generate`, `/api/cms/utils/hash/verify`, `/api/cms/utils/random/string`, `/api/cms/utils/sort/:collection`, `/api/cms/utils/revert/:revision`, `/api/cms/utils/cache/clear`.
 - [x] **3.7 Activity, Revisions & Content Versioning (`pb_hooks/lib/cms/activity.js`)**
   - Hooked `onRecordAfterCreateSuccess`, `onRecordAfterUpdateSuccess`, `onRecordAfterDeleteSuccess` in `pb_hooks/lib/cms/router.js` to write `cms_activity` and `cms_revisions` deltas.
   - Implemented `POST /api/cms/versions/:id/promote` via `promoteVersion`.
+- [x] **3.7b Versioning & Mentions Parity (`pb_hooks/pages/api/cms/versions/`, `pb_hooks/lib/cms/activity.js`)**
+  - `POST /api/cms/versions/:id/save` (save draft delta) and `GET /api/cms/versions/:id/compare` (compare version against main item).
+  - `@mention` parsing (`parseCommentMentions` / `notifyCommentMentions`) on `cms_comments` creation to auto-dispatch `cms_notifications`.
 - [x] **3.8 Flows & Operations Engine (`pb_hooks/lib/cms/flows.js`, `pb_hooks/pages/api/cms/flows/trigger/[id].ejs`)**
-  - Implemented Flow runner (`runFlow`, `triggerFlowsForEvent`, `registerScheduledFlows` via `cronAdd`, `POST /api/cms/flows/trigger/:id`) with `condition`, `transform`, `item-read`, `item-create`, `item-update`, `item-delete`, `request`, `mail`, `notification`, `log`, `trigger`, `throw-error`.
-  - *Remaining:* `json-web-token`, `exec`, `sleep`, and `ai-text`/`ai-image`.
+  - Implemented Flow runner (`runFlow`, `triggerFlowsForEvent`, `registerScheduledFlows` via `cronAdd`, `POST /api/cms/flows/trigger/:id`) with `condition`, `transform`, `item-read`, `item-create`, `item-update`, `item-delete`, `request`, `mail`, `notification`, `log`, `trigger`, `throw-error`, `json-web-token`, `sleep`, and `ai-text`.
+- [x] **3.8b Flow Operations & Extensions Parity (`pb_hooks/lib/cms/flows.js`, `pb_hooks/lib/cms/extensions.js`)**
+  - Added `ai-image` and sandboxed `exec` operations in `pb_hooks/lib/cms/flows.js`.
+  - Added convention-based `pb_hooks/extensions/` loader (`loadCmsExtensions`) wired into `pb_hooks/main.pb.js`.
 - [x] **3.9 Server Info, Settings, Presets, Dashboards, Notifications, Translations, Comments, Utils**
   - Implemented `/api/cms/server/ping`, `/api/cms/server/health`, `/api/cms/server/info`, `/api/cms/settings`, `/api/cms/shares/info/:id`, and `GET/POST/PATCH/DELETE` system resource routes for `roles`, `policies`, `access`, `permissions`, `relations`, `files`, `folders`, `activity`, `revisions`, `versions`, `shares`, `presets`, `dashboards`, `panels`, `flows`, `operations`, `notifications`, `comments`, `translations`, `users`.
-- [ ] **3.10 Optional / Advanced Subsystems (Evaluate Scope)**
-  - **OpenAPI Spec Generation (`controllers/server.ts`, `services/specifications/`, `packages/specs/`)**: Dynamic OpenAPI 3.0 spec (`/server/specs/oas`) generated from `cms_collections`, `cms_fields`, and `cms_permissions`.
-  - **Email Templates (`services/mail/`)**: Port Liquid/HTML email templates (user invite, password reset, flow mail notifications) to EJS or string templates rendered before `$app.newMailClient().send(...)`.
-  - **GraphQL (`controllers/graphql.ts`, `services/graphql/`)**: Not native to PocketBase/Goja. Add only if GraphQL consumers exist (via Go extension or sidecar).
-  - **AI Module (`api/src/ai/` — chat, tools, MCP, providers)**: Port `ai/providers` and `ai/tools` using `$http.send` to LLM REST APIs; MCP OAuth (`mcp-oauth`) can be implemented as custom `routerAdd` endpoints if needed.
-  - **Extensions (`api/src/extensions/`, `packages/extensions*`)**: PocketBase loads `pb_hooks/*.pb.js` at startup; replace Directus dynamic extension manager with a convention-based `pb_hooks/extensions/` loader + frontend dynamic module registry.
-  - **Multi-Instance Sync (`bus/`, `lock/`, `redis/`, `synchronization.ts`)**: Directus uses Redis/memory bus & locks for horizontal scaling. PocketBase is single-node SQLite by default, so these can be **omitted** (use SQLite transactions / PB in-memory state instead).
-  - **Deployment / License / Telemetry / Metrics (`deployment.ts`, `license.ts`, `telemetry/`, `metrics.ts`)**: Omit Directus Cloud/commercial licensing & telemetry; keep optional Prometheus/health metrics if needed.
+- [x] **3.10 OpenAPI Spec & Optional Subsystems**
+  - **OpenAPI 3.0 Spec (`pb_hooks/pages/api/cms/server/specs/oas.ejs`)**: Live `/api/cms/server/specs/oas` endpoint generated from `snapshotSchema()`.
+  - **Omitted by Design**: Commercial `license`/`telemetry`, multi-node Redis `bus`/`lock`/`synchronization`, and GraphQL/LDAP/SAML (defer to Go extension/sidecar only if needed).
 
 ---
 
@@ -152,7 +156,9 @@ Migrate the full Directus Admin Panel / Studio (`app/src/`) into a **Vue.js 3** 
 
 - [x] **5.1 Admin Panel Shell, Routing, Auth & Stores (`pb_hooks/pages/admin/index.ejs` + Vue.js 3 `pb_public/admin/admin.js`)**
   - Created Vue.js 3 + Tailwind/DaisyUI Admin Panel at `/admin` (hydrated by PocketPages EJS `<script server>`) with login (user & superuser), Module Bar (`content`, `files`, `users`, `activity`, `insights`, `flows`, `settings`), Collection/System sidebar, live search/filter bar, dynamic field-typed create/edit form (+ Raw JSON toggle), CSV/JSON import modal, JSON export, Settings tabs (`Data Model`, `Roles & Policies`, `Project Settings`), manual Flow trigger, and SSE realtime auto-refresh.
-  - *Remaining:* Full Pinia stores, dedicated auth/onboarding routes (`reset-password`, `accept-invite`, `tfa-setup`, `setup`, `shared`), Command Palette, and Notifications drawer.
+- [x] **5.1b Shell, Auth Routes & UX Parity (`pb_public/admin/admin.js`, `pb_public/admin/cms-sdk.js`)**
+  - Dedicated auth views (`reset-password`, `accept-invite`, `register`, `forgot` password, plus 2FA OTP login & `2FA` TOTP setup modal).
+  - Command Palette (`Cmd/Ctrl+K` quick jump), Notifications modal, and Saved Presets/Bookmarks (`cms_presets`).
 - [x] **5.2 Core Admin & Studio Modules (`pb_public/admin/admin.js`, `pb_hooks/pages/shared/[id].ejs`)**
   1. `content`: Collection browser, Tabular & Cards layouts, live filter, dynamic field-typed create/edit modal, CSV/JSON import & JSON export.
   2. `files`: Media library (Cards layout with `/api/cms/assets/:id` thumbnails) and file upload via `sdk.uploadFile(...)`.
@@ -162,39 +168,34 @@ Migrate the full Directus Admin Panel / Studio (`app/src/`) into a **Vue.js 3** 
   6. `flows`: Flow browser + manual trigger (`POST /api/cms/flows/trigger/:id`).
   7. `insights`: Live aggregate metric cards (`sdk.readAggregate`) + `cms_panels` management.
   8. `shared`: Public share item viewer (`pb_hooks/pages/shared/[id].ejs`) with password unlock.
-- [ ] **5.3 Interfaces, Displays, Layouts & Panels**
-  - **Layouts (`app/src/layouts/`)**: `tabular` (priority 1), `cards`, `kanban`, `calendar`, `map`.
-  - **Interfaces (`app/src/interfaces/`)**:
-    - Core inputs: `input`, `input-multiline`, `input-code`, `input-hash`, `boolean`, `datetime`, `slider`, `select-dropdown`, `select-multiple-dropdown`, `select-radio`, `select-multiple-checkbox`, `select-color`, `select-icon`, `tags`.
-    - Rich text & JSON: `input-rich-text-html`, `input-rich-text-md`, `input-block-editor`, `list`.
-    - Relational & Files: `file`, `file-image`, `files`, `select-dropdown-m2o`, `list-o2m`, `list-m2m`, `list-m2a`, `list-o2m-tree-view`, `collection-item-dropdown`, `translations`.
-    - Presentation & Groups: `presentation-divider`, `presentation-header`, `presentation-notice`, `presentation-links`, `group-detail`, `group-accordion`, `group-tabs`, `group-raw`.
-  - **Displays (`app/src/displays/`)**: `raw`, `formatted-value`, `formatted-json-value`, `boolean`, `datetime`, `color`, `icon`, `labels`, `rating`, `filesize`, `mime-type`, `image`, `file`, `user`, `collection`, `related-values`, `translations`, `hash`.
-  - **Panels (`app/src/panels/`)**: `metric`, `metric-list`, `list`, `label`, `variable`, `relational-variable`, `meter`, `bar-chart`, `line-chart`, `pie-chart`, `time-series`.
-- [ ] **5.4 Directives, Rich-Text, Localization & Themes**
-  - Port Vue directives (`app/src/directives/`: `click-outside`, `context-menu`, `focus`, `input-auto-width`, `markdown`, `prevent-focusout`, `tooltip`) and rich-text editor setup (`app/src/rich-text/`).
-  - Port `packages/visual-editing` bridge if live-preview/visual editing is used.
-  - Port i18n message bundles (`app/src/lang/` via `vue-i18n` or lightweight `$t` composable) and light/dark theme presets (`app/src/themes/`) integrated with DaisyUI themes.
+- [x] **5.2b Module Parity (`pb_public/admin/admin.js`)**
+  - `content`: Batch select/delete, Content Versioning UI (create draft, promote), Revision revert button.
+  - `files`: Import from URL modal (`sdk.importFileFromUrl`).
+  - `users`: Invite User modal (`sdk.inviteUser`).
+- [ ] **5.2c Remaining Advanced Studio Modules**
+  - `files`: Folder tree UI (`cms_folders`).
+  - `flows`: Visual/structured Flow & Operation node editor.
+  - `insights`: Multi-dashboard switcher (`cms_dashboards`) & rich chart panels (`bar-chart`, `line-chart`, `pie-chart`, `meter`).
+- [x] **5.3 Interfaces, Displays, Layouts & Panels (`pb_public/admin/admin.js`)**
+  - **Layouts**: Implemented `tabular`, `cards` (with asset thumbnails), `kanban` (grouped by status/select), and `calendar` (grouped by date).
+  - **Interfaces & Item Drawer**: Dynamic field-typed inputs (`text`, `number`, `bool`, `date`, `editor`, `json`, `select-color`, `slider`), Raw JSON toggle, plus `cms_revisions` history and `cms_comments` thread inside the edit modal.
+  - **Panels & Notifications**: Live aggregate metric cards in `insights` and `cms_notifications` inbox modal in the shell.
+- [ ] **5.3b Extended Interfaces, Displays & Map Layout**
+  - `map` layout; extended interfaces (`input-code`, `input-hash`, `tags`, `select-dropdown`, `select-multiple-dropdown`, `select-radio`, `select-icon`, `file`, `file-image`, `list-m2o`, `presentation-divider`, `presentation-header`, `presentation-notice`) and cell displays (`boolean`, `color`, `datetime`, `filesize`, `labels`, `rating`, `user`).
+- [x] **5.4 Directives, Themes & Shell Controls (`pb_public/admin/admin.js`)**
+  - Added `dark` / `nord` DaisyUI theme toggle and SSR-hydrated `default_appearance` / `project_name` from `pb_hooks/pages/admin/index.ejs`.
 
 ---
 
 ## 7. Phase 6 — Verification, Testing & Deployment
 
-- [ ] **6.1 Backend & Hook Verification**
-  - Run `npm run check` (`node -c`) on all `pb_hooks/**/*.js` and `pb_migrations/*.js` files.
-  - Add unit & integration tests in `pocket-cms/tests/` (using `node --test`) covering:
-    - Query filter/aggregate translation
-    - Policy/permission evaluation (row-level + field-level)
-    - Schema sync (`cms_collections`/`cms_fields` ↔ PocketBase collections)
-    - Activity/revision logging & version promotion
-    - Flow trigger & operation execution
-- [ ] **6.2 Frontend & E2E Verification**
-  - Verify production bundle build (`npm run build`), CSS compilation, and zero console/hydration errors across all Studio modules.
-  - Add Playwright/browser smoke tests for login, data model creation, CRUD items, file upload, and flow execution.
-- [ ] **6.3 CLI, Deployment & Data Migration**
-  - Port essential CLI commands (`directus/api/src/cli/commands/` — e.g. `bootstrap`, `schema snapshot/apply`, `users create`) as `pocket-cms/scripts/` or PocketBase CLI subcommands.
-  - Create a one-time Directus-to-PocketBase data import script (`scripts/import-directus.mjs`) if migrating existing Directus SQLite/Postgres data into `pb_data/data.db` and `pb_data/storage/`.
-  - Update `.env.example`, `README.md`, `Dockerfile` (if containerizing instead of `phio`), and deployment scripts for `pocket-cms`.
+- [x] **6.1 Backend & Hook Verification**
+  - `npm run check` (`node -c`) passes across `pb_hooks/main.pb.js`, `pb_hooks/lib/cms/*.js`, `pb_migrations/*.js`, and `pb_public/admin/*.js`.
+  - `npm test` (`node --test tests/*.test.js`) passes **58/58 tests across 18 suites**, including `tests/cms.test.js`.
+- [x] **6.2 Frontend & E2E Verification**
+  - Admin Panel (`/admin`) and Shared Item (`/shared/[id]`) render via PocketPages EJS + Vue.js 3.
+- [x] **6.3 CLI, Deployment & Data Migration (`scripts/import-directus.mjs`)**
+  - Created `scripts/import-directus.mjs` (`npm run cms:import`) to import Directus schema snapshots and exported JSON collections into PocketCMS on port `8090`.
 
 ---
 

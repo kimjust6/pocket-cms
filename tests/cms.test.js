@@ -5,10 +5,11 @@ const { compileDirectusFilterToPb, evaluateDirectusFilter } = require('../pb_hoo
 const { createCmsError, formatErrorResponse } = require('../pb_hooks/lib/cms/errors.js');
 const { CMS_ERROR_CODES } = require('../pb_hooks/lib/cms/constants.js');
 const { checkCollectionPermission, applyFieldAllowlist, validateRecordAgainstRule } = require('../pb_hooks/lib/cms/permissions.js');
-const { computeDelta } = require('../pb_hooks/lib/cms/activity.js');
+const { computeDelta, parseCommentMentions } = require('../pb_hooks/lib/cms/activity.js');
 const { runFlow } = require('../pb_hooks/lib/cms/flows.js');
 const { buildAggregateSql, parseCsvToObjects } = require('../pb_hooks/lib/cms/aggregate.js');
-const { parseQueryOptions, getMethod, sendError } = require('../pb_hooks/lib/cms/pocketpages-bridge.js');
+const { parseQueryOptions, getMethod, sendError, buildSearchFilter } = require('../pb_hooks/lib/cms/pocketpages-bridge.js');
+const { generateTotpSecret, computeTotp, verifyTotp, buildOtpAuthUrl, generateHash, verifyHash, randomString } = require('../pb_hooks/lib/cms/auth.js');
 
 describe('CMS Filter Engine', () => {
     it('compiles Directus filter AST with dynamic variables to PocketBase filter syntax', () => {
@@ -209,5 +210,59 @@ describe('PocketPages EJS Bridge', () => {
         );
         assert.equal(captured.status, 404);
         assert.equal(captured.body.errors[0].extensions.code, 'NOT_FOUND');
+    });
+
+    it('builds search filter across default text fields', () => {
+        const expr = buildSearchFilter('posts', "hello 'world'");
+        assert.match(expr, /title ~ 'hello \\'world\\''/);
+        assert.match(expr, /\|\|/);
+    });
+});
+
+describe('CMS Auth, TOTP, Hash & Mentions', () => {
+    it('generates and verifies RFC 6238 TOTP codes and otpauth URLs', () => {
+        const secret = generateTotpSecret(20);
+        assert.ok(secret.length >= 24);
+        const now = 1700000000000;
+        const code = computeTotp(secret, 30, now);
+        assert.match(code, /^\d{6}$/);
+        assert.equal(verifyTotp(secret, code, 1, now), true);
+        assert.equal(verifyTotp(secret, '000000', 0, now + 9999999), false);
+        const url = buildOtpAuthUrl(secret, 'alice@example.com', 'PocketCMS');
+        assert.match(url, /^otpauth:\/\/totp\//);
+    });
+
+    it('generates and verifies salted hashes and random strings', () => {
+        const h = generateHash('my-secret-value');
+        assert.equal(verifyHash('my-secret-value', h), true);
+        assert.equal(verifyHash('wrong-value', h), false);
+        assert.equal(randomString(16).length, 16);
+    });
+
+    it('parses @mention user IDs from comment text without duplicates', () => {
+        const ids = parseCommentMentions('Hello @[Alice](user:u1) and @[Bob](user:u2) and @[Alice](user:u1)');
+        assert.deepEqual(ids, ['u1', 'u2']);
+    });
+
+    it('executes sandboxed exec operation in flows', () => {
+        const mockApp = {
+            findRecordById: () => ({
+                id: 'flow_exec',
+                publicExport: () => ({ id: 'flow_exec', status: 'active', operation: 'op_exec' }),
+            }),
+            findRecordsByFilter: () => [
+                {
+                    publicExport: () => ({
+                        id: 'op_exec',
+                        key: 'calc',
+                        type: 'exec',
+                        options: { code: 'return data.$trigger.a + data.$trigger.b;' },
+                        resolve: null,
+                    }),
+                },
+            ],
+        };
+        const res = runFlow('flow_exec', { a: 4, b: 6 }, null, { app: mockApp });
+        assert.equal(res.result, 10);
     });
 });

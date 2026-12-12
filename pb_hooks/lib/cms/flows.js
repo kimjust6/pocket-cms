@@ -129,6 +129,76 @@ function executeOperation(op, context, deps) {
             throw createCmsError(options.code || CMS_ERROR_CODES.INTERNAL_SERVER_ERROR, options.message || 'Flow error', options.status || 400);
         }
 
+        case 'json-web-token': {
+            if (typeof $security !== 'undefined' && typeof $security.createJWT === 'function') {
+                const token = $security.createJWT(
+                    options.payload || {},
+                    options.secret || 'pocketcms-secret',
+                    Number(options.expiresIn || 3600)
+                );
+                return { branch: 'resolve', output: token };
+            }
+            return { branch: 'resolve', output: null };
+        }
+
+        case 'sleep': {
+            const ms = Math.min(Math.max(Number(options.milliseconds || 0), 0), 5000);
+            if (typeof sleep === 'function' && ms > 0) sleep(ms);
+            return { branch: 'resolve', output: ms };
+        }
+
+        case 'ai-text': {
+            if (!httpSend) throw new Error('HTTP client unavailable');
+            const res = httpSend({
+                url: options.endpoint || 'https://api.openai.com/v1/chat/completions',
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${options.apiKey || ''}`,
+                },
+                body: JSON.stringify({
+                    model: options.model || 'gpt-4o-mini',
+                    messages: [{ role: 'user', content: options.prompt || '' }],
+                }),
+                timeout: 30,
+            });
+            return {
+                branch: res.statusCode >= 200 && res.statusCode < 300 ? 'resolve' : 'reject',
+                output: res.json || res.raw,
+            };
+        }
+
+        case 'ai-image': {
+            if (!httpSend) throw new Error('HTTP client unavailable');
+            const res = httpSend({
+                url: options.endpoint || 'https://api.openai.com/v1/images/generations',
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${options.apiKey || ''}`,
+                },
+                body: JSON.stringify({
+                    model: options.model || 'dall-e-3',
+                    prompt: options.prompt || '',
+                    size: options.size || '1024x1024',
+                    n: 1,
+                }),
+                timeout: 60,
+            });
+            return {
+                branch: res.statusCode >= 200 && res.statusCode < 300 ? 'resolve' : 'reject',
+                output: res.json || res.raw,
+            };
+        }
+
+        case 'exec': {
+            const code = String(options.code || '');
+            if (!code) return { branch: 'resolve', output: null };
+            const fn = new Function('data', `"use strict"; ${code}`);
+            const result = fn(context);
+            return { branch: 'resolve', output: result };
+        }
+
         default:
             return { branch: 'resolve', output: context.$last };
     }

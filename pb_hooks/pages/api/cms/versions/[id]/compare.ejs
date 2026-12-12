@@ -1,0 +1,46 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { checkCollectionPermission } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { getMethod, getAuth, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'GET') return methodNotAllowed(response)
+        const version = $app.findRecordById(CMS_COLLECTIONS.VERSIONS, params.id)
+        if (!version) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Version not found', 404))
+
+        const colName = version.getString('collection')
+        const itemId = version.getString('item')
+        const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        const perm = checkCollectionPermission(authRecord, colName, 'read')
+        if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+
+        const mainRec = $app.findRecordById(colName, itemId)
+        if (!mainRec) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Target item not found', 404))
+        const mainObj = recordToObj(mainRec)
+
+        let delta = version.get('delta')
+        if (typeof delta === 'string') {
+            try {
+                delta = JSON.parse(delta)
+            } catch (_) {
+                delta = {}
+            }
+        }
+        const current = Object.assign({}, mainObj, delta && typeof delta === 'object' ? delta : {})
+        const mainUpdated = mainObj.updated || ''
+        const versionCreated = version.getString('date_created') || version.getString('created') || ''
+        const outdated = Boolean(mainUpdated && versionCreated && mainUpdated > versionCreated)
+
+        response.json(200, {
+            data: {
+                outdated,
+                current,
+                main: mainObj,
+                delta: delta || {},
+            },
+        })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

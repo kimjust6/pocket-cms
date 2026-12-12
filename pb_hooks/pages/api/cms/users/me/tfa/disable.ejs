@@ -1,0 +1,27 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { verifyTotp } = require(`${__hooks}/lib/cms/auth.js`)
+    const { getMethod, getAuth, getBody, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        if (!authRecord) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Authentication required', 401))
+        }
+
+        const body = getBody(request)
+        const otp = body && body.otp ? String(body.otp).trim() : ''
+        const currentSecret = typeof authRecord.getString === 'function' ? authRecord.getString('tfa_secret') : ''
+        if (currentSecret && !verifyTotp(currentSecret, otp)) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_OTP, 'Invalid OTP code', 400))
+        }
+
+        authRecord.set('tfa_secret', '')
+        $app.save(authRecord)
+        response.json(200, { data: { disabled: true } })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

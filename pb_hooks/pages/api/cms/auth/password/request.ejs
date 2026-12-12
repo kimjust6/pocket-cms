@@ -1,0 +1,35 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { sendMailSafe } = require(`${__hooks}/lib/cms/auth.js`)
+    const { getMethod, getBody, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const body = getBody(request)
+        const email = body && body.email ? String(body.email).trim().toLowerCase() : ''
+        if (!email) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_PAYLOAD, 'Email is required', 400))
+        }
+
+        try {
+            const rec = $app.findAuthRecordByEmail(CMS_COLLECTIONS.USERS, email)
+            if (rec) {
+                const token = rec.newPasswordResetToken()
+                const baseUrl = body.reset_url || '/admin#/reset-password'
+                const sep = baseUrl.indexOf('?') !== -1 ? '&' : '?'
+                const link = `${baseUrl}${sep}token=${encodeURIComponent(token)}`
+                sendMailSafe(
+                    email,
+                    'Reset your PocketCMS password',
+                    `<p>Click the link below to reset your password:</p><p><a href="${link}">${link}</a></p>`
+                )
+            }
+        } catch (_) {}
+
+        // Always return 200 to prevent email enumeration
+        response.json(200, { data: { sent: true } })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

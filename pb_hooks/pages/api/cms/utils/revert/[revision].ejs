@@ -1,0 +1,46 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { checkCollectionPermission } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { getMethod, getAuth, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const revId = params.revision
+        const rev = $app.findRecordById(CMS_COLLECTIONS.REVISIONS, revId)
+        if (!rev) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Revision not found', 404))
+
+        const colName = rev.getString('collection')
+        const itemId = rev.getString('item')
+        const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        const perm = checkCollectionPermission(authRecord, colName, 'update')
+        if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+
+        const target = $app.findRecordById(colName, itemId)
+        if (!target) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Target item not found', 404))
+
+        let snap = rev.get('data')
+        if (typeof snap === 'string') {
+            try {
+                snap = JSON.parse(snap)
+            } catch (_) {
+                snap = null
+            }
+        }
+        if (!snap || typeof snap !== 'object') {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_PAYLOAD, 'Revision has no snapshot data', 400))
+        }
+
+        const keys = Object.keys(snap)
+        for (let i = 0; i < keys.length; i++) {
+            const k = keys[i]
+            if (k === 'id' || k === 'collectionId' || k === 'collectionName' || k === 'created' || k === 'updated') continue
+            target.set(k, snap[k])
+        }
+        $app.save(target)
+
+        response.json(200, { data: recordToObj(target) })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

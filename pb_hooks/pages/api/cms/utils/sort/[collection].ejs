@@ -1,0 +1,49 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { checkCollectionPermission } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { getMethod, getAuth, getBody, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const colName = params.collection
+        const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        const perm = checkCollectionPermission(authRecord, colName, 'update')
+        if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+
+        const body = getBody(request)
+        const itemId = body && body.item ? String(body.item) : ''
+        const toId = body && body.to ? String(body.to) : ''
+        if (!itemId || !toId) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_PAYLOAD, 'item and to are required', 400))
+        }
+
+        let sortField = 'sort'
+        try {
+            const meta = $app.findFirstRecordByFilter(CMS_COLLECTIONS.COLLECTIONS, 'collection = {:c}', { c: colName })
+            if (meta && meta.getString('sort_field')) sortField = meta.getString('sort_field')
+        } catch (_) {}
+
+        const all = $app.findRecordsByFilter(colName, '', `${sortField},created`, 1000, 0) || []
+        const ids = all.map((r) => r.id)
+        const fromIdx = ids.indexOf(itemId)
+        const toIdx = ids.indexOf(toId)
+        if (fromIdx === -1 || toIdx === -1) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Item or target not found', 404))
+        }
+
+        const [moved] = ids.splice(fromIdx, 1)
+        ids.splice(toIdx, 0, moved)
+
+        for (let i = 0; i < all.length; i++) {
+            const rec = all[i]
+            const newOrder = ids.indexOf(rec.id) + 1
+            rec.set(sortField, newOrder)
+            $app.save(rec)
+        }
+
+        response.json(200, { data: { sorted: true, sort_field: sortField } })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

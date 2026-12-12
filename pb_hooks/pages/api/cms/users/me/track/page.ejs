@@ -1,0 +1,21 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { getMethod, getAuth, getBody, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        const method = getMethod(request)
+        if (method !== 'PATCH' && method !== 'POST') return methodNotAllowed(response)
+        const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        if (!authRecord) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Authentication required', 401))
+        }
+        const body = getBody(request)
+        const lastPage = body && body.last_page ? String(body.last_page) : ''
+        authRecord.set('last_page', lastPage)
+        $app.save(authRecord)
+        response.json(200, { data: { last_page: lastPage } })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

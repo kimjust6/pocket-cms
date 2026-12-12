@@ -98,8 +98,52 @@ function promoteVersion(versionId, app) {
     return target;
 }
 
+function parseCommentMentions(text) {
+    const str = String(text || '');
+    const ids = [];
+    const seen = {};
+    // Match Directus mention format @[Name](user:id) or @userId / @email
+    const bracketRe = /@\[[^\]]+\]\((?:user:)?([a-zA-Z0-9_-]+)\)/g;
+    let m;
+    while ((m = bracketRe.exec(str)) !== null) {
+        if (!seen[m[1]]) {
+            seen[m[1]] = true;
+            ids.push(m[1]);
+        }
+    }
+    return ids;
+}
+
+function notifyCommentMentions(commentData, app) {
+    const pb = app || $app;
+    if (!commentData || !commentData.comment) return [];
+    const mentionedIds = parseCommentMentions(commentData.comment);
+    if (mentionedIds.length === 0) return [];
+
+    const created = [];
+    try {
+        const notifCol = pb.findCollectionByNameOrId(CMS_COLLECTIONS.NOTIFICATIONS);
+        if (!notifCol) return [];
+        for (let i = 0; i < mentionedIds.length; i++) {
+            const rec = new Record(notifCol);
+            rec.set('recipient', mentionedIds[i]);
+            rec.set('sender', commentData.user_created || '');
+            rec.set('subject', `Mentioned in ${commentData.collection || 'item'}`);
+            rec.set('message', String(commentData.comment).slice(0, 300));
+            rec.set('collection', commentData.collection || '');
+            rec.set('item', String(commentData.item || ''));
+            rec.set('status', 'inbox');
+            pb.save(rec);
+            created.push(rec.id);
+        }
+    } catch (_) {}
+    return created;
+}
+
 module.exports = {
     computeDelta,
     logActivityAndRevision,
     promoteVersion,
+    parseCommentMentions,
+    notifyCommentMentions,
 };

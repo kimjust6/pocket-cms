@@ -46,7 +46,16 @@
             getAuth: () => auth,
             isAuthenticated: () => Boolean(auth && auth.token),
 
-            async login(identity, password, asSuperuser) {
+            async login(identity, password, asSuperuser, otp) {
+                if (!asSuperuser && otp !== undefined) {
+                    const res = await request('/api/cms/auth/login', {
+                        method: 'POST',
+                        body: JSON.stringify({ email: identity, password, otp }),
+                    });
+                    auth = { token: res.data.access_token, user: res.data.user };
+                    saveAuth(auth);
+                    return auth;
+                }
                 const endpoint = asSuperuser
                     ? '/api/collections/_superusers/auth-with-password'
                     : '/api/collections/users/auth-with-password';
@@ -57,6 +66,74 @@
                 auth = { token: res.token, user: res.record };
                 saveAuth(auth);
                 return auth;
+            },
+
+            async requestPasswordReset(email, resetUrl) {
+                return (await request('/api/cms/auth/password/request', {
+                    method: 'POST',
+                    body: JSON.stringify({ email, reset_url: resetUrl }),
+                })).data;
+            },
+
+            async resetPassword(token, password) {
+                return (await request('/api/cms/auth/password/reset', {
+                    method: 'POST',
+                    body: JSON.stringify({ token, password }),
+                })).data;
+            },
+
+            async acceptInvite(token, password, extra) {
+                return (await request('/api/cms/users/invite/accept', {
+                    method: 'POST',
+                    body: JSON.stringify(Object.assign({ token, password }, extra || {})),
+                })).data;
+            },
+
+            async register(email, password, extra) {
+                const res = (await request('/api/cms/users/register', {
+                    method: 'POST',
+                    body: JSON.stringify(Object.assign({ email, password }, extra || {})),
+                })).data;
+                if (res && res.access_token) {
+                    auth = { token: res.access_token, user: res.user };
+                    saveAuth(auth);
+                }
+                return res;
+            },
+
+            async inviteUser(email, role) {
+                return (await request('/api/cms/users/invite', {
+                    method: 'POST',
+                    body: JSON.stringify({ email, role }),
+                })).data;
+            },
+
+            async tfaGenerate(password) {
+                return (await request('/api/cms/users/me/tfa/generate', {
+                    method: 'POST',
+                    body: JSON.stringify({ password }),
+                })).data;
+            },
+
+            async tfaEnable(secret, otp) {
+                return (await request('/api/cms/users/me/tfa/enable', {
+                    method: 'POST',
+                    body: JSON.stringify({ secret, otp }),
+                })).data;
+            },
+
+            async tfaDisable(otp) {
+                return (await request('/api/cms/users/me/tfa/disable', {
+                    method: 'POST',
+                    body: JSON.stringify({ otp }),
+                })).data;
+            },
+
+            async trackPage(lastPage) {
+                return (await request('/api/cms/users/me/track/page', {
+                    method: 'PATCH',
+                    body: JSON.stringify({ last_page: lastPage }),
+                })).data;
             },
 
             logout() {
@@ -100,6 +177,9 @@
                     if (query.limit) params.set('limit', String(query.limit));
                     if (query.page) params.set('page', String(query.page));
                     if (query.sort) params.set('sort', String(query.sort));
+                    if (query.search) params.set('search', String(query.search));
+                    if (query.fields) params.set('fields', Array.isArray(query.fields) ? query.fields.join(',') : String(query.fields));
+                    if (query.meta) params.set('meta', Array.isArray(query.meta) ? query.meta.join(',') : String(query.meta));
                     if (query.filter) params.set('filter', JSON.stringify(query.filter));
                 }
                 const qs = params.toString();
@@ -120,10 +200,61 @@
                 })).data;
             },
 
+            async updateItems(collection, keys, data) {
+                return (await request(`/api/cms/items/${encodeURIComponent(collection)}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ keys, data }),
+                })).data;
+            },
+
             async deleteItem(collection, id) {
                 return await request(`/api/cms/items/${encodeURIComponent(collection)}/${encodeURIComponent(id)}`, {
                     method: 'DELETE',
                 });
+            },
+
+            async deleteItems(collection, keys) {
+                return await request(`/api/cms/items/${encodeURIComponent(collection)}`, {
+                    method: 'DELETE',
+                    body: JSON.stringify({ keys }),
+                });
+            },
+
+            async sortItems(collection, item, to) {
+                return (await request(`/api/cms/utils/sort/${encodeURIComponent(collection)}`, {
+                    method: 'POST',
+                    body: JSON.stringify({ item, to }),
+                })).data;
+            },
+
+            async revertRevision(revisionId) {
+                return (await request(`/api/cms/utils/revert/${encodeURIComponent(revisionId)}`, {
+                    method: 'POST',
+                })).data;
+            },
+
+            async importFileFromUrl(url, data) {
+                return (await request('/api/cms/files/import', {
+                    method: 'POST',
+                    body: JSON.stringify({ url, data }),
+                })).data;
+            },
+
+            async saveVersion(versionId, delta) {
+                return (await request(`/api/cms/versions/${encodeURIComponent(versionId)}/save`, {
+                    method: 'POST',
+                    body: JSON.stringify(delta),
+                })).data;
+            },
+
+            async compareVersion(versionId) {
+                return (await request(`/api/cms/versions/${encodeURIComponent(versionId)}/compare`)).data;
+            },
+
+            async promoteVersion(versionId) {
+                return (await request(`/api/cms/versions/${encodeURIComponent(versionId)}/promote`, {
+                    method: 'POST',
+                })).data;
             },
 
             async readSettings() {

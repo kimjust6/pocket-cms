@@ -1,0 +1,12 @@
+<script server>
+    const { verifyHash } = require(`${__hooks}/lib/cms/auth.js`)
+    const { getMethod, getBody, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const body = getBody(request)
+        response.json(200, { data: verifyHash(body && body.string, body && body.hash) })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

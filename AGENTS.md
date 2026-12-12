@@ -1,13 +1,14 @@
 # AGENTS.md - Project Best Practices & Guidelines
 
-Guidelines and coding standards for AI agents working in this PocketPages & PocketBase blog codebase (`pocket-blog`).
+Guidelines and coding standards for AI agents working in this PocketPages & PocketBase CMS codebase (`pocket-cms`).
 
 ## Architecture & Code Structure
 
-### 1. Server-Side Logic in `pb_hooks`
-- **Keep Views Clean**: Delegate data processing, pagination, metadata generation, and view model assembly to helper functions in `pb_hooks/pages/utils/common.js` or `pb_hooks/pages/utils/pocket.js`.
-- **Database Queries**: Use PocketBase `$app` methods (such as `$app.findRecordsByFilter` and `$app.db()`) within `pocket.js`. Always enforce `isDeleted = false` filters.
-- **Server Context**: Use `<script server>` in EJS pages to invoke backend helpers and set up structured view parameters before rendering HTML.
+### 1. Backend: PocketPages EJS (`pb_hooks/pages/`) & CMS Services (`pb_hooks/lib/cms/`)
+- **Keep Views Clean**: Delegate data processing, permissions, schema, flows, and view model assembly to helper functions in `pb_hooks/lib/cms/` or `pb_hooks/pages/utils/`.
+- **PocketPages EJS API & SSR**: Implement CMS REST/JSON endpoints and SSR entrypoints under `pb_hooks/pages/` using `<script server>` blocks. Keep `pb_hooks/main.pb.js` for PocketBase lifecycle hooks (`onRecordAfter*`, `cronAdd`, `routerUse`).
+- **Port 8090**: Keep PocketBase serving on `127.0.0.1:8090` (`npm run dev` / `npm run start`).
+- **Database Queries**: Use PocketBase `$app` methods (such as `$app.findRecordsByFilter` and `$app.db()`) within Goja-safe CommonJS modules.
 
 ### 2. Analytics & Privacy
 - **Server-Side Tracking**: Track analytics events (e.g. search queries, item views) on the backend using `trackGAEvent` via GA4 Measurement Protocol (`$http.send`).

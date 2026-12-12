@@ -25,19 +25,27 @@
         rec.setPassword(body.password || Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2))
         $app.save(rec)
 
+        let inviteToken = ''
+        try {
+            inviteToken = rec.newPasswordResetToken()
+        } catch (_) {}
+
         try {
             if (typeof $app.newMailClient === 'function') {
+                const baseInviteUrl = body.invite_url || '/admin#/accept-invite'
+                const sep = baseInviteUrl.indexOf('?') !== -1 ? '&' : '?'
+                const link = inviteToken ? `${baseInviteUrl}${sep}token=${encodeURIComponent(inviteToken)}` : baseInviteUrl
                 const msg = new MailerMessage({
                     from: { address: 'noreply@pocketcms.local', name: 'PocketCMS' },
                     to: [{ address: email }],
                     subject: 'You have been invited to PocketCMS',
-                    html: `<p>You have been invited to PocketCMS. Visit <a href="${body.invite_url || '/admin'}">/admin</a> to sign in.</p>`,
+                    html: `<p>You have been invited to PocketCMS. Click <a href="${link}">${link}</a> to accept your invitation.</p>`,
                 })
                 $app.newMailClient().send(msg)
             }
         } catch (_) {}
 
-        response.json(200, { data: recordToObj(rec) })
+        response.json(200, { data: Object.assign({}, recordToObj(rec), { invite_token: inviteToken }) })
     } catch (err) {
         sendError(response, err)
     }

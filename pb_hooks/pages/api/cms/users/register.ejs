@@ -1,0 +1,37 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { getMethod, getBody, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const body = getBody(request)
+        const email = body && body.email ? String(body.email).trim().toLowerCase() : ''
+        const password = body && body.password ? String(body.password) : ''
+        if (!email || !password) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_PAYLOAD, 'Email and password are required', 400))
+        }
+        if (password.length < 8) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FAILED_VALIDATION, 'Password must be at least 8 characters', 400))
+        }
+
+        const usersCol = $app.findCollectionByNameOrId(CMS_COLLECTIONS.USERS)
+        const rec = new Record(usersCol)
+        rec.set('email', email)
+        rec.set('status', 'active')
+        if (body.first_name) rec.set('first_name', String(body.first_name))
+        if (body.last_name) rec.set('last_name', String(body.last_name))
+        rec.setPassword(password)
+        $app.save(rec)
+
+        const token = rec.newAuthToken()
+        response.json(200, {
+            data: {
+                user: recordToObj(rec),
+                access_token: token,
+            },
+        })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

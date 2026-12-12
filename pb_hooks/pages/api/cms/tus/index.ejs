@@ -1,0 +1,49 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { checkCollectionPermission } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { randomString } = require(`${__hooks}/lib/cms/auth.js`)
+    const { getMethod, getAuth, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        const method = getMethod(request)
+        if (method === 'OPTIONS') {
+            response.header('Tus-Resumable', '1.0.0')
+            response.header('Tus-Version', '1.0.0')
+            response.header('Tus-Extension', 'creation')
+            return response.noContent(204)
+        }
+        if (method !== 'POST') return methodNotAllowed(response)
+
+        const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        const perm = checkCollectionPermission(authRecord, CMS_COLLECTIONS.FILES, 'create')
+        if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+
+        const uploadId = randomString(24)
+        const uploadLen = parseInt(request.header.get('Upload-Length') || '0', 10) || 0
+        const metadataRaw = request.header.get('Upload-Metadata') || ''
+        const metaDir = `${__hooks}/../pb_data/tus_tmp`
+        try {
+            $os.mkdirAll(metaDir, 0o755)
+        } catch (_) {}
+
+        $os.writeFile(`${metaDir}/${uploadId}.bin`, '', 0o644)
+        $os.writeFile(
+            `${metaDir}/${uploadId}.json`,
+            JSON.stringify({
+                id: uploadId,
+                length: uploadLen,
+                offset: 0,
+                metadata: metadataRaw,
+                uploaded_by: authRecord ? authRecord.id : '',
+            }),
+            0o644
+        )
+
+        response.header('Tus-Resumable', '1.0.0')
+        response.header('Location', `/api/cms/tus/${uploadId}`)
+        response.json(201, { data: { id: uploadId, offset: 0, length: uploadLen } })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

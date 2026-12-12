@@ -1,0 +1,34 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { generateTotpSecret, buildOtpAuthUrl } = require(`${__hooks}/lib/cms/auth.js`)
+    const { getMethod, getAuth, getBody, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        if (!authRecord) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Authentication required', 401))
+        }
+
+        const body = getBody(request)
+        if (body && body.password && typeof authRecord.validatePassword === 'function') {
+            if (!authRecord.validatePassword(String(body.password))) {
+                return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_CREDENTIALS, 'Invalid password', 401))
+            }
+        }
+
+        const secret = generateTotpSecret(20)
+        const email = typeof authRecord.getString === 'function' ? authRecord.getString('email') : authRecord.email || 'user'
+        const otpauthUrl = buildOtpAuthUrl(secret, email, 'PocketCMS')
+
+        response.json(200, {
+            data: {
+                secret,
+                otpauth_url: otpauthUrl,
+            },
+        })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

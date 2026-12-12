@@ -1,0 +1,32 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { getMethod, getAuth, getBody, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        let authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        if (!authRecord) {
+            const body = getBody(request)
+            const token = body && body.refresh_token ? String(body.refresh_token) : ''
+            if (token) {
+                try {
+                    authRecord = $app.findAuthRecordByToken(token, 'auth')
+                } catch (_) {}
+            }
+        }
+        if (!authRecord) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_TOKEN, 'Invalid or expired token', 401))
+        }
+        const freshToken = authRecord.newAuthToken()
+        response.json(200, {
+            data: {
+                access_token: freshToken,
+                refresh_token: freshToken,
+                expires: 900000,
+            },
+        })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

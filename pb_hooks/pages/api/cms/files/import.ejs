@@ -1,0 +1,37 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { checkCollectionPermission } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { getMethod, getAuth, getBody, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        const perm = checkCollectionPermission(authRecord, CMS_COLLECTIONS.FILES, 'create')
+        if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+
+        const body = getBody(request)
+        const fileUrl = body && body.url ? String(body.url).trim() : ''
+        if (!fileUrl || (!fileUrl.startsWith('http://') && !fileUrl.startsWith('https://'))) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_PAYLOAD, 'Valid http/https url is required', 400))
+        }
+
+        const fileObj = $filesystem.fileFromURL(fileUrl)
+        const filesCol = $app.findCollectionByNameOrId(CMS_COLLECTIONS.FILES)
+        const rec = new Record(filesCol)
+        rec.set('file', fileObj)
+        const meta = (body && body.data) || {}
+        const filename = meta.filename_download || fileUrl.split('/').pop().split('?')[0] || 'imported-file'
+        rec.set('filename_download', filename)
+        rec.set('title', meta.title || filename)
+        if (meta.folder) rec.set('folder', meta.folder)
+        if (meta.description) rec.set('description', meta.description)
+        if (authRecord && authRecord.id) rec.set('uploaded_by', authRecord.id)
+        rec.set('uploaded_on', new Date().toISOString())
+        $app.save(rec)
+
+        response.json(200, { data: recordToObj(rec) })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

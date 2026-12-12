@@ -1,0 +1,32 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { getMethod, getBody, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const body = getBody(request)
+        const token = body && body.token ? String(body.token) : ''
+        const password = body && body.password ? String(body.password) : ''
+        if (!token || !password) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_PAYLOAD, 'Token and password are required', 400))
+        }
+        if (password.length < 8) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FAILED_VALIDATION, 'Password must be at least 8 characters', 400))
+        }
+
+        let rec = null
+        try {
+            rec = $app.findAuthRecordByToken(token, 'passwordReset')
+        } catch (_) {}
+        if (!rec) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_TOKEN, 'Invalid or expired reset token', 400))
+        }
+
+        rec.setPassword(password)
+        $app.save(rec)
+        response.json(200, { data: { reset: true } })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

@@ -1,0 +1,75 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { checkCollectionPermission } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { getMethod, getAuth, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        const method = getMethod(request)
+        const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        const perm = checkCollectionPermission(authRecord, CMS_COLLECTIONS.FILES, 'create')
+        if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+
+        const uploadId = params.id
+        const metaDir = `${__hooks}/../pb_data/tus_tmp`
+        const metaPath = `${metaDir}/${uploadId}.json`
+        const binPath = `${metaDir}/${uploadId}.bin`
+
+        let meta = null
+        try {
+            meta = JSON.parse(toString($os.readFile(metaPath)))
+        } catch (_) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'TUS upload not found', 404))
+        }
+
+        if (method === 'HEAD') {
+            response.header('Tus-Resumable', '1.0.0')
+            response.header('Upload-Offset', String(meta.offset || 0))
+            response.header('Upload-Length', String(meta.length || 0))
+            return response.noContent(200)
+        }
+
+        if (method === 'PATCH') {
+            const rawChunk = request.body ? (typeof request.body === 'function' ? request.body() : request.body) : ''
+            const existing = $os.readFile(binPath)
+            const nextBytes = toString(existing) + (typeof rawChunk === 'string' ? rawChunk : JSON.stringify(rawChunk))
+            $os.writeFile(binPath, nextBytes, 0o644)
+            meta.offset = nextBytes.length
+            $os.writeFile(metaPath, JSON.stringify(meta), 0o644)
+
+            response.header('Tus-Resumable', '1.0.0')
+            response.header('Upload-Offset', String(meta.offset))
+
+            if (meta.offset >= meta.length) {
+                const filesCol = $app.findCollectionByNameOrId(CMS_COLLECTIONS.FILES)
+                const rec = new Record(filesCol)
+                const fileObj = $filesystem.fileFromPath(binPath)
+                rec.set('file', fileObj)
+                rec.set('filename_download', `${uploadId}.bin`)
+                rec.set('title', uploadId)
+                rec.set('filesize', meta.offset)
+                if (meta.uploaded_by) rec.set('uploaded_by', meta.uploaded_by)
+                rec.set('uploaded_on', new Date().toISOString())
+                $app.save(rec)
+                try {
+                    $os.remove(binPath)
+                    $os.remove(metaPath)
+                } catch (_) {}
+                return response.json(200, { data: recordToObj(rec) })
+            }
+            return response.noContent(204)
+        }
+
+        if (method === 'DELETE') {
+            try {
+                $os.remove(binPath)
+                $os.remove(metaPath)
+            } catch (_) {}
+            return response.noContent(204)
+        }
+
+        return methodNotAllowed(response)
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

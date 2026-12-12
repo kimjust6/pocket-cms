@@ -42,7 +42,90 @@ function methodNotAllowed(response) {
     return sendError(response, createCmsError(CMS_ERROR_CODES.ROUTE_NOT_FOUND, 'Method not allowed', 405));
 }
 
-function parseQueryOptions(params, permFilter) {
+function buildSearchFilter(colName, searchTerm) {
+    const term = String(searchTerm || '').trim();
+    if (!term) return '';
+    const escaped = term.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    let searchableFields = ['title', 'name', 'slug', 'description', 'email'];
+    try {
+        if (typeof $app !== 'undefined' && colName) {
+            const col = $app.findCollectionByNameOrId(colName);
+            if (col && col.fields) {
+                const detected = [];
+                for (let i = 0; i < col.fields.length; i++) {
+                    const f = col.fields[i];
+                    if (f && (f.type === 'text' || f.type === 'email' || f.type === 'url' || f.type === 'editor')) {
+                        detected.push(f.name);
+                    }
+                }
+                if (detected.length > 0) searchableFields = detected;
+            }
+        }
+    } catch (_) {}
+    return '(' + searchableFields.map((f) => `${f} ~ '${escaped}'`).join(' || ') + ')';
+}
+
+function expandRelationsOnItems(items, colName, fieldsParam) {
+    if (!Array.isArray(items) || items.length === 0 || !fieldsParam || !fieldsParam.length) return items;
+    const expandMap = {};
+    for (let i = 0; i < fieldsParam.length; i++) {
+        const f = fieldsParam[i];
+        const dotIdx = f.indexOf('.');
+        if (dotIdx > 0) {
+            const relField = f.slice(0, dotIdx);
+            const subField = f.slice(dotIdx + 1);
+            if (!expandMap[relField]) expandMap[relField] = [];
+            expandMap[relField].push(subField);
+        }
+    }
+    const relFields = Object.keys(expandMap);
+    if (relFields.length === 0 || typeof $app === 'undefined') return items;
+
+    let col = null;
+    try {
+        col = $app.findCollectionByNameOrId(colName);
+    } catch (_) {}
+    if (!col || !col.fields) return items;
+
+    const fieldTargetMap = {};
+    for (let i = 0; i < col.fields.length; i++) {
+        const cf = col.fields[i];
+        if (cf && cf.type === 'relation' && cf.collectionId) {
+            fieldTargetMap[cf.name] = cf.collectionId;
+        }
+    }
+
+    return items.map((item) => {
+        const out = Object.assign({}, item);
+        for (let r = 0; r < relFields.length; r++) {
+            const rf = relFields[r];
+            const targetColId = fieldTargetMap[rf];
+            const rawVal = out[rf];
+            if (!targetColId || !rawVal) continue;
+            const subFields = expandMap[rf];
+            const includeAll = subFields.indexOf('*') !== -1;
+            const resolveOne = (id) => {
+                try {
+                    const relRec = $app.findRecordById(targetColId, String(id));
+                    if (!relRec) return id;
+                    const relObj = recordToObj(relRec);
+                    if (includeAll) return relObj;
+                    const picked = { id: relObj.id };
+                    for (let s = 0; s < subFields.length; s++) {
+                        if (subFields[s] in relObj) picked[subFields[s]] = relObj[subFields[s]];
+                    }
+                    return picked;
+                } catch (_) {
+                    return id;
+                }
+            };
+            out[rf] = Array.isArray(rawVal) ? rawVal.map(resolveOne) : resolveOne(rawVal);
+        }
+        return out;
+    });
+}
+
+function parseQueryOptions(params, permFilter, colName) {
     let filterObj = null;
     if (params && params.filter) {
         try {
@@ -53,7 +136,8 @@ function parseQueryOptions(params, permFilter) {
     }
 
     const userFilter = compileDirectusFilterToPb(filterObj);
-    const combinedFilter = [permFilter, userFilter].filter(Boolean).join(' && ');
+    const searchFilter = params && params.search ? buildSearchFilter(colName, params.search) : '';
+    const combinedFilter = [permFilter, userFilter, searchFilter].filter(Boolean).join(' && ');
     const sort = params && params.sort ? String(params.sort) : '-created';
 
     const limitParam = parseInt((params && params.limit) || '100', 10);
@@ -82,4 +166,6 @@ module.exports = {
     sendError,
     methodNotAllowed,
     parseQueryOptions,
+    buildSearchFilter,
+    expandRelationsOnItems,
 };

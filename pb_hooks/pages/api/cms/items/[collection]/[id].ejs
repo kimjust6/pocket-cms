@@ -3,7 +3,7 @@
     const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
     const { checkCollectionPermission, applyFieldAllowlist, validateRecordAgainstRule } = require(`${__hooks}/lib/cms/permissions.js`)
     const { runAggregateQuery } = require(`${__hooks}/lib/cms/aggregate.js`)
-    const { getMethod, getAuth, getBody, recordToObj, parseQueryOptions, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+    const { getMethod, getAuth, getBody, recordToObj, parseQueryOptions, expandRelationsOnItems, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
 
     const method = getMethod(request)
     const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
@@ -62,7 +62,14 @@
             if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
             const rec = $app.findRecordById(colName, id)
             if (!rec) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Item not found', 404))
-            response.json(200, { data: applyFieldAllowlist(recordToObj(rec), perm.fields) })
+            const fieldsParam = params && params.fields ? String(params.fields).split(',').map((s) => s.trim()).filter(Boolean) : null
+            let obj = applyFieldAllowlist(recordToObj(rec), perm.fields)
+            if (fieldsParam) {
+                const topFields = fieldsParam.map((f) => (f.indexOf('.') !== -1 ? f.slice(0, f.indexOf('.')) : f))
+                obj = applyFieldAllowlist(obj, topFields)
+                obj = expandRelationsOnItems([obj], colName, fieldsParam)[0]
+            }
+            response.json(200, { data: obj })
         } else if (method === 'PATCH') {
             const perm = checkCollectionPermission(authRecord, colName, 'update')
             if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))

@@ -1,0 +1,46 @@
+<script server>
+    const { snapshotSchema } = require(`${__hooks}/lib/cms/schema.js`)
+    const { sendError } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        const snap = snapshotSchema()
+        const paths = {
+            '/api/cms/server/ping': { get: { summary: 'Ping', responses: { 200: { description: 'pong' } } } },
+            '/api/cms/server/health': { get: { summary: 'Health check', responses: { 200: { description: 'OK' } } } },
+            '/api/cms/collections': { get: { summary: 'List collections', responses: { 200: { description: 'Collections list' } } } },
+        }
+
+        const schemas = {}
+        for (let i = 0; i < snap.collections.length; i++) {
+            const c = snap.collections[i].collection
+            const colFields = snap.fields.filter((f) => f.collection === c)
+            const props = {}
+            for (let j = 0; j < colFields.length; j++) {
+                const f = colFields[j]
+                props[f.field] = {
+                    type: f.type === 'number' ? 'number' : f.type === 'bool' ? 'boolean' : f.type === 'json' ? 'object' : 'string',
+                }
+            }
+            schemas[c] = { type: 'object', properties: props }
+
+            paths[`/api/cms/items/${c}`] = {
+                get: { summary: `List ${c}`, responses: { 200: { description: 'Items list' } } },
+                post: { summary: `Create ${c}`, responses: { 200: { description: 'Created item' } } },
+            }
+            paths[`/api/cms/items/${c}/{id}`] = {
+                get: { summary: `Get ${c} item`, responses: { 200: { description: 'Single item' } } },
+                patch: { summary: `Update ${c} item`, responses: { 200: { description: 'Updated item' } } },
+                delete: { summary: `Delete ${c} item`, responses: { 200: { description: 'Deleted' } } },
+            }
+        }
+
+        response.json(200, {
+            openapi: '3.0.3',
+            info: { title: 'PocketCMS API', version: '1.0.0' },
+            paths,
+            components: { schemas },
+        })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

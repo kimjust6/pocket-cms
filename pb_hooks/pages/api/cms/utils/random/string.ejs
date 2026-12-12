@@ -1,0 +1,11 @@
+<script server>
+    const { randomString } = require(`${__hooks}/lib/cms/auth.js`)
+    const { getMethod, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'GET') return methodNotAllowed(response)
+        response.json(200, { data: randomString(params && params.length) })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>
