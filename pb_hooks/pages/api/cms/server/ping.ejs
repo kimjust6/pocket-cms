@@ -1,3 +1,4 @@
 <script server>
-    response.text(200, 'pong')
+    response.header('Content-Type', 'text/plain; charset=utf-8')
+    response.write('pong')
 </script>

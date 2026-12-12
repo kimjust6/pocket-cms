@@ -26,7 +26,7 @@
             response.header('Tus-Resumable', '1.0.0')
             response.header('Upload-Offset', String(meta.offset || 0))
             response.header('Upload-Length', String(meta.length || 0))
-            return response.noContent(200)
+            return response.json(200, null)
         }
 
         if (method === 'PATCH') {
@@ -57,7 +57,7 @@
                 } catch (_) {}
                 return response.json(200, { data: recordToObj(rec) })
             }
-            return response.noContent(204)
+            return response.json(204, null)
         }
 
         if (method === 'DELETE') {
@@ -65,7 +65,7 @@
                 $os.remove(binPath)
                 $os.remove(metaPath)
             } catch (_) {}
-            return response.noContent(204)
+            return response.json(204, null)
         }
 
         return methodNotAllowed(response)

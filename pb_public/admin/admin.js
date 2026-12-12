@@ -74,6 +74,28 @@
             const newFieldName = ref('');
             const newFieldType = ref('string');
             const insightMetrics = ref([]);
+            const dashboards = ref([]);
+            const activeDashboardId = ref('');
+            const newDashboardName = ref('');
+            const panelDataMap = ref({});
+
+            // Folders (Files module)
+            const folders = ref([]);
+            const activeFolderId = ref('');
+            const newFolderName = ref('');
+            const fileOptions = ref([]);
+            const relationOptionsMap = ref({});
+            const showProfileModal = ref(false);
+            const profileForm = ref({ first_name: '', last_name: '', title: '', language: 'en-US', appearance: 'dark' });
+
+            // Flow & Operation Builder
+            const selectedFlow = ref(null);
+            const flowOperations = ref([]);
+            const newFlowName = ref('');
+            const newFlowTrigger = ref('manual');
+            const newOpType = ref('log');
+            const newOpKey = ref('step_1');
+            const newOpOptions = ref('{}');
 
             let unsubscribeRealtime = null;
 
@@ -88,8 +110,25 @@
             );
             const filteredItems = computed(() => {
                 const q = searchQuery.value.trim().toLowerCase();
-                if (!q) return items.value;
-                return items.value.filter((item) => JSON.stringify(item).toLowerCase().includes(q));
+                let list = items.value;
+                if (activeModule.value === 'files' && activeFolderId.value) {
+                    list = list.filter((item) => item.folder === activeFolderId.value);
+                }
+                if (!q) return list;
+                return list.filter((item) => JSON.stringify(item).toLowerCase().includes(q));
+            });
+
+            const mapItems = computed(() =>
+                filteredItems.value.map((item) => {
+                    const lat = item.lat ?? item.latitude ?? item.location?.coordinates?.[1];
+                    const lng = item.lng ?? item.longitude ?? item.location?.coordinates?.[0];
+                    return Object.assign({}, item, { _lat: lat, _lng: lng });
+                })
+            );
+
+            const dashboardPanels = computed(() => {
+                if (!activeDashboardId.value) return filteredItems.value;
+                return filteredItems.value.filter((p) => p.dashboard === activeDashboardId.value || !p.dashboard);
             });
 
             const kanbanColumns = computed(() => {
@@ -158,7 +197,7 @@
                     try {
                         const pr = await sdk.readItems('cms_presets', { limit: 50 });
                         presets.value = pr.data || [];
-                    } catch (_) {}
+                    } catch (_) { }
                 } catch (err) {
                     errorMsg.value = err.message || String(err);
                     if (/401|Authentication/i.test(errorMsg.value)) {
@@ -287,10 +326,132 @@
                 authenticated.value = false;
             }
 
+            async function loadFolders() {
+                try {
+                    const res = await sdk.readItems('cms_folders', { limit: 100, sort: 'name' });
+                    folders.value = res.data || [];
+                } catch (_) { }
+            }
+
+            async function createFolder() {
+                if (!newFolderName.value.trim()) return;
+                try {
+                    await sdk.createItem('cms_folders', { name: newFolderName.value.trim() });
+                    newFolderName.value = '';
+                    await loadFolders();
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function openFlowEditor(flow) {
+                selectedFlow.value = flow;
+                try {
+                    const res = await sdk.readItems('cms_operations', {
+                        filter: { flow: { _eq: flow.id } },
+                        limit: 50,
+                    });
+                    flowOperations.value = res.data || [];
+                } catch (_) {
+                    flowOperations.value = [];
+                }
+            }
+
+            async function createNewFlow() {
+                if (!newFlowName.value.trim()) return;
+                try {
+                    const created = await sdk.createItem('cms_flows', {
+                        name: newFlowName.value.trim(),
+                        trigger: newFlowTrigger.value,
+                        status: 'active',
+                    });
+                    newFlowName.value = '';
+                    await loadCollectionData('cms_flows');
+                    if (created) await openFlowEditor(created);
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function addFlowOperation() {
+                if (!selectedFlow.value || !newOpKey.value.trim()) return;
+                try {
+                    let parsedOpts = {};
+                    try {
+                        parsedOpts = JSON.parse(newOpOptions.value || '{}');
+                    } catch (_) { }
+                    const created = await sdk.createItem('cms_operations', {
+                        flow: selectedFlow.value.id,
+                        key: newOpKey.value.trim(),
+                        name: newOpKey.value.trim(),
+                        type: newOpType.value,
+                        options: parsedOpts,
+                    });
+                    if (created && !selectedFlow.value.operation) {
+                        await sdk.updateItem('cms_flows', selectedFlow.value.id, { operation: created.id });
+                        selectedFlow.value.operation = created.id;
+                    }
+                    newOpKey.value = `step_${flowOperations.value.length + 2}`;
+                    newOpOptions.value = '{}';
+                    await openFlowEditor(selectedFlow.value);
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function deleteFlowOperation(opId) {
+                try {
+                    await sdk.deleteItem('cms_operations', opId);
+                    await openFlowEditor(selectedFlow.value);
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function createNewDashboard() {
+                if (!newDashboardName.value.trim()) return;
+                try {
+                    const d = await sdk.createItem('cms_dashboards', { name: newDashboardName.value.trim() });
+                    newDashboardName.value = '';
+                    await loadInsights();
+                    if (d && d.id) activeDashboardId.value = d.id;
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            function formatCellValue(item, f) {
+                const val = item[f.field];
+                if (val === null || val === undefined || val === '') return '';
+                if (f.type === 'bool') return val ? '✔ Yes' : '✘ No';
+                if (f.field === 'filesize' && typeof val === 'number') {
+                    if (val < 1024) return `${val} B`;
+                    if (val < 1024 * 1024) return `${(val / 1024).toFixed(1)} KB`;
+                    return `${(val / (1024 * 1024)).toFixed(1)} MB`;
+                }
+                if (typeof val === 'object') return JSON.stringify(val);
+                return val;
+            }
+
+            async function moveItemOrder(item, direction) {
+                const list = filteredItems.value;
+                const idx = list.findIndex((i) => i.id === item.id);
+                const targetIdx = idx + direction;
+                if (idx === -1 || targetIdx < 0 || targetIdx >= list.length) return;
+                try {
+                    await sdk.sortItems(activeCollection.value, item.id, list[targetIdx].id);
+                    await loadCollectionData(activeCollection.value);
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
             function switchModule(mod) {
                 activeModule.value = mod;
+                selectedFlow.value = null;
                 if (mod === 'files') {
                     activeLayout.value = 'cards';
+                    loadFolders();
                     loadCollectionData('cms_files');
                 } else if (mod === 'users') loadCollectionData('users');
                 else if (mod === 'activity') loadCollectionData('cms_activity');
@@ -300,6 +461,14 @@
 
             async function loadInsights() {
                 await loadCollectionData('cms_panels');
+                try {
+                    const dRes = await sdk.readItems('cms_dashboards', { limit: 50 });
+                    dashboards.value = dRes.data || [];
+                    if (!activeDashboardId.value && dashboards.value.length > 0) {
+                        activeDashboardId.value = dashboards.value[0].id;
+                    }
+                } catch (_) { }
+
                 const cols = userCollections.value.slice(0, 4);
                 const metrics = [];
                 for (const c of cols) {
@@ -309,6 +478,21 @@
                     } catch (_) { }
                 }
                 insightMetrics.value = metrics;
+
+                const pMap = {};
+                for (const p of items.value) {
+                    if (p.options && p.options.collection) {
+                        try {
+                            if (p.type === 'bar-chart' && p.options.groupBy) {
+                                pMap[p.id] = await sdk.readAggregate(p.options.collection, { count: '*' }, [p.options.groupBy]);
+                            } else if (p.type === 'metric' || p.type === 'meter') {
+                                const agg = await sdk.readAggregate(p.options.collection, { count: '*' });
+                                pMap[p.id] = agg[0] ? agg[0].count : 0;
+                            }
+                        } catch (_) { }
+                    }
+                }
+                panelDataMap.value = pMap;
             }
 
             async function handleFileUpload(evt) {
@@ -317,13 +501,67 @@
                 errorMsg.value = '';
                 loading.value = true;
                 try {
-                    await sdk.uploadFile(file);
+                    await sdk.uploadFile(file, activeFolderId.value ? { folder: activeFolderId.value } : undefined);
                     await loadCollectionData('cms_files');
                 } catch (err) {
                     errorMsg.value = err.message || 'Upload failed';
                 } finally {
                     loading.value = false;
                     evt.target.value = '';
+                }
+            }
+
+            async function loadPickerOptions() {
+                const hasFile = editableFields.value.some((f) => f.type === 'file' || f.meta?.interface === 'file' || f.meta?.interface === 'file-image');
+                if (hasFile && fileOptions.value.length === 0) {
+                    try {
+                        const fRes = await sdk.readItems('cms_files', { limit: 100 });
+                        fileOptions.value = fRes.data || [];
+                    } catch (_) { }
+                }
+                const relFields = editableFields.value.filter((f) => f.type === 'relation' || f.meta?.interface === 'select-dropdown-m2o');
+                if (relFields.length > 0) {
+                    try {
+                        const rRes = await sdk.readItems('cms_relations', {
+                            filter: { many_collection: { _eq: activeCollection.value } },
+                            limit: 50,
+                        });
+                        const rels = rRes.data || [];
+                        const map = {};
+                        for (const rf of relFields) {
+                            const match = rels.find((r) => r.many_field === rf.field);
+                            if (match && match.one_collection) {
+                                const itemsRes = await sdk.readItems(match.one_collection, { limit: 100 });
+                                map[rf.field] = itemsRes.data || [];
+                            }
+                        }
+                        relationOptionsMap.value = map;
+                    } catch (_) { }
+                }
+            }
+
+            async function openProfileModal() {
+                showProfileModal.value = true;
+                try {
+                    const me = await sdk.me();
+                    profileForm.value = {
+                        first_name: me.first_name || '',
+                        last_name: me.last_name || '',
+                        title: me.title || '',
+                        language: me.language || 'en-US',
+                        appearance: me.appearance || theme.value,
+                    };
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function saveProfile() {
+                try {
+                    await sdk.updateMe(profileForm.value);
+                    showProfileModal.value = false;
+                } catch (err) {
+                    errorMsg.value = err.message;
                 }
             }
 
@@ -337,6 +575,7 @@
                 itemForm.value = blank;
                 itemJsonText.value = JSON.stringify(blank, null, 2);
                 showItemModal.value = true;
+                loadPickerOptions();
             }
 
             async function openEditItem(item) {
@@ -352,6 +591,7 @@
                 itemVersions.value = [];
                 itemComments.value = [];
                 showItemModal.value = true;
+                loadPickerOptions();
 
                 try {
                     const [revs, cmts, vers] = await Promise.all([
@@ -789,6 +1029,37 @@
                 newFieldName,
                 newFieldType,
                 insightMetrics,
+                dashboards,
+                activeDashboardId,
+                newDashboardName,
+                panelDataMap,
+                dashboardPanels,
+                mapItems,
+                folders,
+                activeFolderId,
+                newFolderName,
+                fileOptions,
+                relationOptionsMap,
+                showProfileModal,
+                profileForm,
+                openProfileModal,
+                saveProfile,
+                selectedFlow,
+                flowOperations,
+                newFlowName,
+                newFlowTrigger,
+                newOpType,
+                newOpKey,
+                newOpOptions,
+                loadFolders,
+                createFolder,
+                openFlowEditor,
+                createNewFlow,
+                addFlowOperation,
+                deleteFlowOperation,
+                createNewDashboard,
+                formatCellValue,
+                moveItemOrder,
                 handleLogin,
                 handleLogout,
                 switchModule,
@@ -896,6 +1167,7 @@
                     </div>
                     <div class="flex flex-col items-center gap-2">
                         <button @click="showCommandPalette = true" class="btn btn-ghost btn-sm text-xs" title="Command Palette (Ctrl/Cmd+K)">⌘K</button>
+                        <button @click="openProfileModal" class="btn btn-ghost btn-sm text-xs" title="My Profile">Me</button>
                         <button @click="openTfaSetup" class="btn btn-ghost btn-sm text-xs" title="2FA Setup">2FA</button>
                         <button @click="showNotifications = !showNotifications; loadNotifications()" class="btn btn-ghost btn-sm text-xs" title="Notifications">
                             🔔 {{ notifications.length || '' }}
@@ -935,6 +1207,21 @@
                     </div>
                 </aside>
 
+                <!-- Folder Tree Sidebar (Files Module) -->
+                <aside v-else-if="activeModule === 'files'" class="w-60 border-r border-base-300 bg-base-100 p-4">
+                    <h2 class="mb-3 text-xs font-bold uppercase opacity-60">Folders</h2>
+                    <ul class="menu menu-sm p-0">
+                        <li><a :class="{ active: !activeFolderId }" @click="activeFolderId = ''">📁 All Files</a></li>
+                        <li v-for="fld in folders" :key="fld.id">
+                            <a :class="{ active: activeFolderId === fld.id }" @click="activeFolderId = fld.id">📂 {{ fld.name }}</a>
+                        </li>
+                    </ul>
+                    <div class="join mt-4 w-full">
+                        <input v-model="newFolderName" class="input input-bordered input-xs join-item flex-1" placeholder="New folder..." />
+                        <button @click="createFolder" class="btn btn-primary btn-xs join-item">+</button>
+                    </div>
+                </aside>
+
                 <!-- Main Workspace -->
                 <main class="flex-1 p-6">
                     <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -948,6 +1235,7 @@
                                 <button @click="activeLayout = 'cards'" :class="['btn btn-sm join-item', activeLayout === 'cards' ? 'btn-active' : 'btn-outline']">Cards</button>
                                 <button @click="activeLayout = 'kanban'" :class="['btn btn-sm join-item', activeLayout === 'kanban' ? 'btn-active' : 'btn-outline']">Kanban</button>
                                 <button @click="activeLayout = 'calendar'" :class="['btn btn-sm join-item', activeLayout === 'calendar' ? 'btn-active' : 'btn-outline']">Calendar</button>
+                                <button @click="activeLayout = 'map'" :class="['btn btn-sm join-item', activeLayout === 'map' ? 'btn-active' : 'btn-outline']">Map</button>
                             </div>
                             <label v-if="activeModule === 'files'" class="btn btn-secondary btn-sm cursor-pointer">
                                 Upload File
@@ -967,8 +1255,22 @@
 
                     <div v-if="errorMsg" class="alert alert-error mb-4 text-sm">{{ errorMsg }}</div>
 
-                    <!-- Insights Module -->
+                    <!-- Insights Module (Multi-Dashboard & Rich Panels) -->
                     <div v-if="activeModule === 'insights'" class="space-y-6">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="tabs tabs-boxed">
+                                <a v-for="d in dashboards" :key="d.id"
+                                    :class="['tab tab-sm', { 'tab-active': activeDashboardId === d.id }]"
+                                    @click="activeDashboardId = d.id">
+                                    {{ d.name }}
+                                </a>
+                            </div>
+                            <div class="join">
+                                <input v-model="newDashboardName" class="input input-bordered input-xs join-item" placeholder="New dashboard..." />
+                                <button @click="createNewDashboard" class="btn btn-primary btn-xs join-item">+ Dashboard</button>
+                            </div>
+                        </div>
+
                         <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                             <div v-for="m in insightMetrics" :key="m.label" class="stat rounded-lg bg-base-100 shadow">
                                 <div class="stat-title capitalize">{{ m.label }}</div>
@@ -976,22 +1278,104 @@
                                 <div class="stat-desc">Total records</div>
                             </div>
                         </div>
-                        <div class="overflow-x-auto rounded-lg bg-base-100 shadow">
-                            <table class="table table-zebra table-sm">
-                                <thead><tr><th>Panel ID</th><th>Name</th><th>Type</th><th>Collection</th><th class="text-right">Actions</th></tr></thead>
-                                <tbody>
-                                    <tr v-for="p in filteredItems" :key="p.id">
-                                        <td class="font-mono text-xs">{{ p.id }}</td>
-                                        <td>{{ p.name }}</td>
-                                        <td><span class="badge badge-sm">{{ p.type }}</span></td>
-                                        <td>{{ p.options?.collection }}</td>
-                                        <td class="text-right">
-                                            <button @click="openEditItem(p)" class="btn btn-ghost btn-xs">Edit</button>
-                                            <button @click="removeItem(p.id)" class="btn btn-ghost btn-xs text-error">Delete</button>
-                                        </td>
-                                    </tr>
-                                </tbody>
-                            </table>
+
+                        <!-- Configured Panels -->
+                        <div v-if="dashboardPanels.length > 0" class="grid gap-4 md:grid-cols-2">
+                            <div v-for="p in dashboardPanels" :key="p.id" class="card bg-base-100 shadow">
+                                <div class="card-body p-4">
+                                    <div class="flex items-center justify-between">
+                                        <h3 class="card-title text-sm">{{ p.name || p.id }}</h3>
+                                        <span class="badge badge-sm">{{ p.type }}</span>
+                                    </div>
+                                    <div v-if="p.type === 'metric'" class="text-3xl font-bold text-primary">{{ panelDataMap[p.id] ?? 0 }}</div>
+                                    <div v-else-if="p.type === 'meter'" class="space-y-1">
+                                        <progress class="progress progress-primary w-full" :value="panelDataMap[p.id] || 0" :max="p.options?.max || 100"></progress>
+                                        <div class="text-xs opacity-60">{{ panelDataMap[p.id] || 0 }} / {{ p.options?.max || 100 }}</div>
+                                    </div>
+                                    <div v-else-if="p.type === 'bar-chart'" class="space-y-1">
+                                        <div v-for="row in (panelDataMap[p.id] || [])" :key="JSON.stringify(row)" class="flex items-center gap-2 text-xs">
+                                            <span class="w-24 truncate">{{ row[p.options?.groupBy] || 'Other' }}</span>
+                                            <progress class="progress progress-secondary flex-1" :value="row.count" max="50"></progress>
+                                            <span class="font-mono">{{ row.count }}</span>
+                                        </div>
+                                    </div>
+                                    <div v-else-if="p.type === 'label'" class="text-sm opacity-80">{{ p.options?.text || p.note || p.name }}</div>
+                                    <div class="card-actions justify-end">
+                                        <button @click="openEditItem(p)" class="btn btn-ghost btn-xs">Edit</button>
+                                        <button @click="removeItem(p.id)" class="btn btn-ghost btn-xs text-error">Delete</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Flows & Operations Builder Module -->
+                    <div v-else-if="activeModule === 'flows'" class="space-y-4">
+                        <div class="flex flex-wrap items-center gap-2 rounded-lg bg-base-100 p-3 shadow">
+                            <input v-model="newFlowName" class="input input-bordered input-sm flex-1" placeholder="New flow name..." />
+                            <select v-model="newFlowTrigger" class="select select-bordered select-sm">
+                                <option value="manual">Manual</option>
+                                <option value="event">Event Hook</option>
+                                <option value="schedule">Cron Schedule</option>
+                                <option value="webhook">Webhook</option>
+                            </select>
+                            <button @click="createNewFlow" class="btn btn-primary btn-sm">+ Create Flow</button>
+                        </div>
+
+                        <div class="grid gap-4 md:grid-cols-3">
+                            <div class="space-y-2 md:col-span-1">
+                                <div v-for="fl in filteredItems" :key="fl.id"
+                                    @click="openFlowEditor(fl)"
+                                    :class="['cursor-pointer rounded-lg border p-3 shadow-sm', selectedFlow && selectedFlow.id === fl.id ? 'border-primary bg-base-100' : 'border-base-300 bg-base-100']">
+                                    <div class="flex items-center justify-between">
+                                        <span class="font-bold text-sm">{{ fl.name }}</span>
+                                        <span class="badge badge-xs">{{ fl.trigger }}</span>
+                                    </div>
+                                    <div class="mt-2 flex gap-1">
+                                        <button @click.stop="runFlowNow(fl.id)" class="btn btn-xs btn-success btn-outline">Run</button>
+                                        <button @click.stop="openEditItem(fl)" class="btn btn-xs btn-ghost">Edit</button>
+                                        <button @click.stop="removeItem(fl.id)" class="btn btn-xs btn-ghost text-error">Delete</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="rounded-lg bg-base-100 p-4 shadow md:col-span-2">
+                                <div v-if="selectedFlow">
+                                    <h3 class="font-bold">Operations for: {{ selectedFlow.name }}</h3>
+                                    <div class="mt-3 space-y-2">
+                                        <div v-for="op in flowOperations" :key="op.id" class="flex items-center justify-between rounded border border-base-300 bg-base-200 p-2 text-xs">
+                                            <div>
+                                                <span class="badge badge-primary badge-xs mr-2">{{ op.type }}</span>
+                                                <span class="font-mono font-bold">{{ op.key }}</span>
+                                                <span class="ml-2 opacity-60">{{ JSON.stringify(op.options || {}) }}</span>
+                                            </div>
+                                            <button @click="deleteFlowOperation(op.id)" class="btn btn-ghost btn-xs text-error">Remove</button>
+                                        </div>
+                                        <div v-if="flowOperations.length === 0" class="py-4 text-center text-xs opacity-60">No operations yet. Add one below.</div>
+                                    </div>
+                                    <div class="mt-4 grid gap-2 border-t border-base-300 pt-3 sm:grid-cols-3">
+                                        <input v-model="newOpKey" class="input input-bordered input-xs" placeholder="Operation key" />
+                                        <select v-model="newOpType" class="select select-bordered select-xs">
+                                            <option value="log">log</option>
+                                            <option value="condition">condition</option>
+                                            <option value="transform">transform</option>
+                                            <option value="item-read">item-read</option>
+                                            <option value="item-create">item-create</option>
+                                            <option value="item-update">item-update</option>
+                                            <option value="item-delete">item-delete</option>
+                                            <option value="request">request</option>
+                                            <option value="mail">mail</option>
+                                            <option value="notification">notification</option>
+                                            <option value="exec">exec</option>
+                                            <option value="ai-text">ai-text</option>
+                                            <option value="ai-image">ai-image</option>
+                                        </select>
+                                        <button @click="addFlowOperation" class="btn btn-secondary btn-xs">+ Add Operation</button>
+                                    </div>
+                                    <textarea v-model="newOpOptions" rows="2" class="textarea textarea-bordered textarea-xs mt-2 w-full font-mono" placeholder='{"message": "Hello"}'></textarea>
+                                </div>
+                                <div v-else class="py-12 text-center text-sm opacity-60">Select a flow on the left to inspect or add operations.</div>
+                            </div>
                         </div>
                     </div>
 
@@ -1023,6 +1407,14 @@
                                         <option value="json">JSON</option>
                                     </select>
                                     <button @click="addNewField" class="btn btn-secondary btn-sm">Add Field</button>
+                                </div>
+                                <div v-if="activeCollection && fields.length > 0" class="mt-4">
+                                    <div class="text-xs font-bold uppercase opacity-60 mb-2">Fields in {{ activeCollection }}</div>
+                                    <div class="flex flex-wrap gap-1.5">
+                                        <span v-for="f in fields" :key="f.field" class="badge badge-outline badge-sm">
+                                            {{ f.field }} <span class="ml-1 opacity-60">({{ f.type }})</span>
+                                        </span>
+                                    </div>
                                 </div>
                                 <div v-if="activeCollection && !activeCollection.startsWith('cms_') && activeCollection !== 'users'" class="mt-4">
                                     <button @click="deleteActiveCollection" class="btn btn-error btn-outline btn-xs">Delete Collection {{ activeCollection }}</button>
@@ -1127,6 +1519,25 @@
                         </div>
                     </div>
 
+                    <!-- Map Layout -->
+                    <div v-else-if="activeLayout === 'map'" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        <div v-for="item in mapItems" :key="item.id" class="card bg-base-100 shadow">
+                            <div class="card-body p-4">
+                                <h3 class="card-title text-sm truncate">{{ item.title || item.name || item.id }}</h3>
+                                <p v-if="item._lat !== undefined && item._lng !== undefined" class="font-mono text-xs opacity-70">
+                                    📍 {{ item._lat }}, {{ item._lng }}
+                                </p>
+                                <p v-else class="text-xs opacity-50">No lat/lng coordinates</p>
+                                <div class="card-actions justify-end pt-2">
+                                    <a v-if="item._lat !== undefined && item._lng !== undefined"
+                                        :href="'https://www.openstreetmap.org/?mlat=' + item._lat + '&mlon=' + item._lng + '#map=14/' + item._lat + '/' + item._lng"
+                                        target="_blank" class="btn btn-outline btn-xs">Open Map</a>
+                                    <button @click="openEditItem(item)" class="btn btn-ghost btn-xs">Edit</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Items Table -->
                     <div v-else class="overflow-x-auto rounded-lg bg-base-100 shadow">
                         <table class="table table-zebra table-sm">
@@ -1143,9 +1554,12 @@
                                     <td><input type="checkbox" class="checkbox checkbox-xs" :value="item.id" v-model="selectedIds" /></td>
                                     <td class="font-mono text-xs">{{ item.id }}</td>
                                     <td v-for="f in fields.slice(0, 5)" :key="f.field" class="max-w-xs truncate">
-                                        {{ item[f.field] }}
+                                        <span v-if="f.meta?.interface === 'select-color' && item[f.field]" class="inline-block h-3 w-3 rounded-full align-middle mr-1" :style="{ backgroundColor: item[f.field] }"></span>
+                                        {{ formatCellValue(item, f) }}
                                     </td>
                                     <td class="text-right">
+                                        <button @click="moveItemOrder(item, -1)" class="btn btn-ghost btn-xs" title="Move Up">↑</button>
+                                        <button @click="moveItemOrder(item, 1)" class="btn btn-ghost btn-xs" title="Move Down">↓</button>
                                         <button v-if="activeCollection === 'cms_flows'" @click="runFlowNow(item.id)" class="btn btn-ghost btn-xs text-success">Run</button>
                                         <button @click="openEditItem(item)" class="btn btn-ghost btn-xs">Edit</button>
                                         <button @click="removeItem(item.id)" class="btn btn-ghost btn-xs text-error">Delete</button>
@@ -1172,21 +1586,37 @@
                     <textarea v-if="rawJsonMode" v-model="itemJsonText" rows="12" class="textarea textarea-bordered mt-4 w-full font-mono text-xs"></textarea>
                     <div v-else class="mt-4 max-h-96 space-y-3 overflow-y-auto pr-1">
                         <div v-for="f in editableFields" :key="f.field" class="form-control">
-                            <label class="label py-1">
-                                <span class="label-text font-medium">{{ f.field }} <span v-if="f.meta?.required" class="text-error">*</span></span>
-                                <span class="label-text-alt opacity-60">{{ f.type }}</span>
-                            </label>
-                            <input v-if="f.type === 'bool'" v-model="itemForm[f.field]" type="checkbox" class="checkbox checkbox-sm" />
-                            <input v-else-if="f.type === 'number'" v-model.number="itemForm[f.field]" type="number" class="input input-bordered input-sm w-full" />
-                            <input v-else-if="f.type === 'date'" v-model="itemForm[f.field]" type="text" placeholder="YYYY-MM-DD HH:MM:SS" class="input input-bordered input-sm w-full" />
-                            <select v-else-if="f.meta?.interface === 'select-dropdown' && f.meta?.options?.choices" v-model="itemForm[f.field]" class="select select-bordered select-sm w-full">
-                                <option v-for="ch in f.meta.options.choices" :key="ch.value || ch" :value="ch.value || ch">{{ ch.text || ch.value || ch }}</option>
-                            </select>
-                            <textarea v-else-if="f.type === 'editor' || f.type === 'json' || f.meta?.interface === 'input-code'" v-model="itemForm[f.field]" rows="3" class="textarea textarea-bordered textarea-sm w-full font-mono text-xs"></textarea>
-                            <input v-else-if="f.meta?.interface === 'select-color'" v-model="itemForm[f.field]" type="color" class="input input-bordered input-sm w-20 p-1" />
-                            <input v-else-if="f.meta?.interface === 'slider'" v-model.number="itemForm[f.field]" type="range" class="range range-sm" />
-                            <input v-else-if="f.meta?.interface === 'input-hash'" v-model="itemForm[f.field]" type="password" class="input input-bordered input-sm w-full" />
-                            <input v-else v-model="itemForm[f.field]" type="text" class="input input-bordered input-sm w-full" />
+                            <div v-if="f.meta?.interface === 'presentation-divider'" class="divider text-xs font-bold uppercase">{{ f.meta?.options?.title || f.field }}</div>
+                            <div v-else-if="f.meta?.interface === 'presentation-notice'" class="alert alert-info text-xs py-2">{{ f.meta?.options?.text || f.meta?.note || f.field }}</div>
+                            <template v-else>
+                                <label class="label py-1">
+                                    <span class="label-text font-medium">{{ f.field }} <span v-if="f.meta?.required" class="text-error">*</span></span>
+                                    <span class="label-text-alt opacity-60">{{ f.type }}</span>
+                                </label>
+                                <input v-if="f.type === 'bool'" v-model="itemForm[f.field]" type="checkbox" class="checkbox checkbox-sm" />
+                                <input v-else-if="f.type === 'number'" v-model.number="itemForm[f.field]" type="number" class="input input-bordered input-sm w-full" />
+                                <input v-else-if="f.type === 'date'" v-model="itemForm[f.field]" type="text" placeholder="YYYY-MM-DD HH:MM:SS" class="input input-bordered input-sm w-full" />
+                                <select v-else-if="(f.meta?.interface === 'select-dropdown' || f.meta?.interface === 'select-radio') && f.meta?.options?.choices" v-model="itemForm[f.field]" class="select select-bordered select-sm w-full">
+                                    <option v-for="ch in f.meta.options.choices" :key="ch.value || ch" :value="ch.value || ch">{{ ch.text || ch.value || ch }}</option>
+                                </select>
+                                <div v-else-if="f.type === 'file' || f.meta?.interface === 'file' || f.meta?.interface === 'file-image'" class="space-y-2">
+                                    <select v-model="itemForm[f.field]" class="select select-bordered select-sm w-full">
+                                        <option value="">-- Select File --</option>
+                                        <option v-for="fo in fileOptions" :key="fo.id" :value="fo.id">{{ fo.title || fo.filename_download || fo.id }}</option>
+                                    </select>
+                                    <img v-if="itemForm[f.field] && fileOptions.some((x) => x.id === itemForm[f.field])" :src="sdk.getAssetUrl(itemForm[f.field], 200, 200)" class="h-20 w-20 rounded object-cover" />
+                                </div>
+                                <select v-else-if="(f.type === 'relation' || f.meta?.interface === 'select-dropdown-m2o') && relationOptionsMap[f.field]" v-model="itemForm[f.field]" class="select select-bordered select-sm w-full">
+                                    <option value="">-- Select Related Item --</option>
+                                    <option v-for="ro in relationOptionsMap[f.field]" :key="ro.id" :value="ro.id">{{ ro.title || ro.name || ro.email || ro.id }}</option>
+                                </select>
+                                <textarea v-else-if="f.type === 'editor' || f.type === 'json' || f.meta?.interface === 'input-code'" v-model="itemForm[f.field]" rows="3" class="textarea textarea-bordered textarea-sm w-full font-mono text-xs"></textarea>
+                                <input v-else-if="f.meta?.interface === 'select-color'" v-model="itemForm[f.field]" type="color" class="input input-bordered input-sm w-20 p-1" />
+                                <input v-else-if="f.meta?.interface === 'slider'" v-model.number="itemForm[f.field]" type="range" class="range range-sm" />
+                                <input v-else-if="f.meta?.interface === 'input-hash'" v-model="itemForm[f.field]" type="password" class="input input-bordered input-sm w-full" />
+                                <input v-else-if="f.meta?.interface === 'tags'" v-model="itemForm[f.field]" type="text" placeholder="Comma-separated tags" class="input input-bordered input-sm w-full" />
+                                <input v-else v-model="itemForm[f.field]" type="text" class="input input-bordered input-sm w-full" />
+                            </template>
                         </div>
                     </div>
 
@@ -1325,6 +1755,23 @@
                     <div class="modal-action">
                         <button @click="showInviteModal = false" class="btn btn-ghost btn-sm">Cancel</button>
                         <button @click="sendUserInvite" class="btn btn-primary btn-sm">Send Invite</button>
+                    </div>
+                </div>
+            </dialog>
+
+            <!-- User Profile Modal -->
+            <dialog :class="['modal', { 'modal-open': showProfileModal }]">
+                <div class="modal-box max-w-md">
+                    <h3 class="text-lg font-bold">My Profile</h3>
+                    <div class="mt-3 space-y-2">
+                        <input v-model="profileForm.first_name" class="input input-bordered input-sm w-full" placeholder="First Name" />
+                        <input v-model="profileForm.last_name" class="input input-bordered input-sm w-full" placeholder="Last Name" />
+                        <input v-model="profileForm.title" class="input input-bordered input-sm w-full" placeholder="Title" />
+                        <input v-model="profileForm.language" class="input input-bordered input-sm w-full" placeholder="Language (e.g. en-US)" />
+                    </div>
+                    <div class="modal-action">
+                        <button @click="showProfileModal = false" class="btn btn-ghost btn-sm">Cancel</button>
+                        <button @click="saveProfile" class="btn btn-primary btn-sm">Save Profile</button>
                     </div>
                 </div>
             </dialog>

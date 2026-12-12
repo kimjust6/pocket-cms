@@ -2,19 +2,58 @@
     const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
     const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
     const { resolveUserAccess } = require(`${__hooks}/lib/cms/permissions.js`)
-    const { getAuth, recordToObj, sendError } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+    const { getMethod, getAuth, getBody, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
 
-    const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
-    if (!authRecord) {
-        sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Authentication required', 401))
-    } else {
-        const access = resolveUserAccess(authRecord)
-        response.json(200, {
-            data: Object.assign({}, recordToObj(authRecord), {
-                admin_access: access.adminAccess,
-                app_access: access.appAccess,
-                policies: access.policyIds,
-            }),
-        })
+    const SAFE_PROFILE_FIELDS = [
+        'first_name',
+        'last_name',
+        'location',
+        'title',
+        'description',
+        'tags',
+        'language',
+        'appearance',
+        'theme_light',
+        'theme_dark',
+    ]
+
+    try {
+        const method = getMethod(request)
+        const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        if (!authRecord) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Authentication required', 401))
+        }
+
+        if (method === 'GET') {
+            const access = resolveUserAccess(authRecord)
+            return response.json(200, {
+                data: Object.assign({}, recordToObj(authRecord), {
+                    admin_access: access.adminAccess,
+                    app_access: access.appAccess,
+                    policies: access.policyIds,
+                }),
+            })
+        }
+
+        if (method === 'PATCH') {
+            const body = getBody(request) || {}
+            for (let i = 0; i < SAFE_PROFILE_FIELDS.length; i++) {
+                const f = SAFE_PROFILE_FIELDS[i]
+                if (f in body) authRecord.set(f, body[f])
+            }
+            $app.save(authRecord)
+            const access = resolveUserAccess(authRecord)
+            return response.json(200, {
+                data: Object.assign({}, recordToObj(authRecord), {
+                    admin_access: access.adminAccess,
+                    app_access: access.appAccess,
+                    policies: access.policyIds,
+                }),
+            })
+        }
+
+        methodNotAllowed(response)
+    } catch (err) {
+        sendError(response, err)
     }
 </script>

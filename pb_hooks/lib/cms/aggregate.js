@@ -24,7 +24,63 @@ function assertSafeIdent(name, label) {
  * @param {Record<string, any>} aggregateObj - e.g. `{ count: '*', sum: 'amount' }`
  * @param {string[]} groupByFields
  */
-function buildAggregateSql(collection, aggregateObj, groupByFields) {
+function buildSqlWhere(filterObj, binds, counter) {
+    if (!filterObj || typeof filterObj !== 'object') return '';
+    const state = counter || { n: 0 };
+    const clauses = [];
+    const keys = Object.keys(filterObj);
+    for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (k === '_and' && Array.isArray(filterObj[k])) {
+            const parts = filterObj[k].map((sub) => buildSqlWhere(sub, binds, state)).filter(Boolean);
+            if (parts.length) clauses.push(`(${parts.join(' AND ')})`);
+            continue;
+        }
+        if (k === '_or' && Array.isArray(filterObj[k])) {
+            const parts = filterObj[k].map((sub) => buildSqlWhere(sub, binds, state)).filter(Boolean);
+            if (parts.length) clauses.push(`(${parts.join(' OR ')})`);
+            continue;
+        }
+        const field = assertSafeIdent(k, 'filter field');
+        const ops = filterObj[k];
+        if (!ops || typeof ops !== 'object') continue;
+        const opKeys = Object.keys(ops);
+        for (let j = 0; j < opKeys.length; j++) {
+            const op = opKeys[j];
+            const val = ops[op];
+            const param = `p${state.n++}`;
+            if (op === '_eq') {
+                binds[param] = val;
+                clauses.push(`"${field}" = {:${param}}`);
+            } else if (op === '_neq') {
+                binds[param] = val;
+                clauses.push(`"${field}" != {:${param}}`);
+            } else if (op === '_lt') {
+                binds[param] = val;
+                clauses.push(`"${field}" < {:${param}}`);
+            } else if (op === '_lte') {
+                binds[param] = val;
+                clauses.push(`"${field}" <= {:${param}}`);
+            } else if (op === '_gt') {
+                binds[param] = val;
+                clauses.push(`"${field}" > {:${param}}`);
+            } else if (op === '_gte') {
+                binds[param] = val;
+                clauses.push(`"${field}" >= {:${param}}`);
+            } else if (op === '_null') {
+                clauses.push(val ? `"${field}" IS NULL` : `"${field}" IS NOT NULL`);
+            } else if (op === '_nnull') {
+                clauses.push(val ? `"${field}" IS NOT NULL` : `"${field}" IS NULL`);
+            } else if (op === '_contains') {
+                binds[param] = `%${String(val)}%`;
+                clauses.push(`"${field}" LIKE {:${param}}`);
+            }
+        }
+    }
+    return clauses.join(' AND ');
+}
+
+function buildAggregateSql(collection, aggregateObj, groupByFields, filterObj) {
     const safeCol = assertSafeIdent(collection, 'collection');
     const selectParts = [];
     const safeGroups = [];
@@ -62,21 +118,53 @@ function buildAggregateSql(collection, aggregateObj, groupByFields) {
         selectParts.push('COUNT(*) AS "count"');
     }
 
+    const binds = {};
+    const whereSql = filterObj ? buildSqlWhere(filterObj, binds) : '';
     let sql = `SELECT ${selectParts.join(', ')} FROM "${safeCol}"`;
+    if (whereSql) {
+        sql += ` WHERE ${whereSql}`;
+    }
     if (safeGroups.length > 0) {
         sql += ` GROUP BY ${safeGroups.map((g) => `"${g}"`).join(', ')}`;
     }
-    return sql;
+    return filterObj ? { sql, binds } : sql;
 }
 
 /**
  * Execute an aggregate query against `$app.db()`.
  */
-function runAggregateQuery(collection, aggregateObj, groupByFields, app) {
+function runAggregateQuery(collection, aggregateObj, groupByFields, app, filterObj) {
     const pb = app || $app;
-    const sql = buildAggregateSql(collection, aggregateObj, groupByFields);
-    const rows = [];
-    pb.db().newQuery(sql).all(rows);
+    const built = buildAggregateSql(collection, aggregateObj, groupByFields, filterObj);
+    const sql = typeof built === 'string' ? built : built.sql;
+    const binds = typeof built === 'string' ? null : built.binds;
+
+    const shape = {};
+    if (Array.isArray(groupByFields)) {
+        for (let i = 0; i < groupByFields.length; i++) {
+            shape[groupByFields[i]] = '';
+        }
+    }
+    const aggKeys = Object.keys(aggregateObj || {});
+    for (let i = 0; i < aggKeys.length; i++) {
+        const op = aggKeys[i];
+        const rawFields = aggregateObj[op];
+        const fieldList = Array.isArray(rawFields) ? rawFields : [rawFields];
+        for (let j = 0; j < fieldList.length; j++) {
+            const f = String(fieldList[j] || '*');
+            const alias = f === '*' ? op : `${op}_${f}`;
+            shape[alias] = 0;
+        }
+    }
+    if (Object.keys(shape).length === 0) shape.count = 0;
+
+    const rows =
+        typeof arrayOf === 'function' && typeof DynamicModel === 'function'
+            ? arrayOf(new DynamicModel(shape))
+            : [];
+    const q = pb.db().newQuery(sql);
+    if (binds && Object.keys(binds).length > 0) q.bind(binds);
+    q.all(rows);
     return rows;
 }
 

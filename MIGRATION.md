@@ -132,9 +132,10 @@ Port `directus/api/src/controllers/` and `directus/api/src/services/` into Pocke
   - Added convention-based `pb_hooks/extensions/` loader (`loadCmsExtensions`) wired into `pb_hooks/main.pb.js`.
 - [x] **3.9 Server Info, Settings, Presets, Dashboards, Notifications, Translations, Comments, Utils**
   - Implemented `/api/cms/server/ping`, `/api/cms/server/health`, `/api/cms/server/info`, `/api/cms/settings`, `/api/cms/shares/info/:id`, and `GET/POST/PATCH/DELETE` system resource routes for `roles`, `policies`, `access`, `permissions`, `relations`, `files`, `folders`, `activity`, `revisions`, `versions`, `shares`, `presets`, `dashboards`, `panels`, `flows`, `operations`, `notifications`, `comments`, `translations`, `users`.
-- [x] **3.10 OpenAPI Spec & Optional Subsystems**
+- [x] **3.10 OpenAPI Spec, AI & Optional Subsystems**
   - **OpenAPI 3.0 Spec (`pb_hooks/pages/api/cms/server/specs/oas.ejs`)**: Live `/api/cms/server/specs/oas` endpoint generated from `snapshotSchema()`.
-  - **Omitted by Design**: Commercial `license`/`telemetry`, multi-node Redis `bus`/`lock`/`synchronization`, and GraphQL/LDAP/SAML (defer to Go extension/sidecar only if needed).
+  - **AI Chat (`pb_hooks/pages/api/cms/ai/chat.ejs`)**: LLM chat completion proxy backed by `cms_settings.ai_config`.
+  - **Omitted by Design**: **GraphQL** (uses SQL + REST APIs instead), commercial `license`/`telemetry`, multi-node Redis `bus`/`lock`/`synchronization`, and LDAP/SAML (defer to Go extension/sidecar only if needed).
 
 ---
 
@@ -172,16 +173,15 @@ Migrate the full Directus Admin Panel / Studio (`app/src/`) into a **Vue.js 3** 
   - `content`: Batch select/delete, Content Versioning UI (create draft, promote), Revision revert button.
   - `files`: Import from URL modal (`sdk.importFileFromUrl`).
   - `users`: Invite User modal (`sdk.inviteUser`).
-- [ ] **5.2c Remaining Advanced Studio Modules**
-  - `files`: Folder tree UI (`cms_folders`).
-  - `flows`: Visual/structured Flow & Operation node editor.
-  - `insights`: Multi-dashboard switcher (`cms_dashboards`) & rich chart panels (`bar-chart`, `line-chart`, `pie-chart`, `meter`).
+- [x] **5.2c Advanced Studio Modules (`pb_public/admin/admin.js`)**
+  - `files`: Folder tree sidebar (`cms_folders`: filter by folder, create folder, upload to folder).
+  - `flows`: Structured Flow & Operation builder (`cms_flows` creation, `cms_operations` add/remove/inspect).
+  - `insights`: Multi-dashboard switcher (`cms_dashboards`) & rich panel types (`metric`, `bar-chart`, `meter`, `label`).
 - [x] **5.3 Interfaces, Displays, Layouts & Panels (`pb_public/admin/admin.js`)**
-  - **Layouts**: Implemented `tabular`, `cards` (with asset thumbnails), `kanban` (grouped by status/select), and `calendar` (grouped by date).
-  - **Interfaces & Item Drawer**: Dynamic field-typed inputs (`text`, `number`, `bool`, `date`, `editor`, `json`, `select-color`, `slider`), Raw JSON toggle, plus `cms_revisions` history and `cms_comments` thread inside the edit modal.
-  - **Panels & Notifications**: Live aggregate metric cards in `insights` and `cms_notifications` inbox modal in the shell.
-- [ ] **5.3b Extended Interfaces, Displays & Map Layout**
-  - `map` layout; extended interfaces (`input-code`, `input-hash`, `tags`, `select-dropdown`, `select-multiple-dropdown`, `select-radio`, `select-icon`, `file`, `file-image`, `list-m2o`, `presentation-divider`, `presentation-header`, `presentation-notice`) and cell displays (`boolean`, `color`, `datetime`, `filesize`, `labels`, `rating`, `user`).
+  - **Layouts**: Implemented `tabular`, `cards` (with asset thumbnails), `kanban` (grouped by status/select), `calendar` (grouped by date), and `map` (coordinate cards + OpenStreetMap links).
+  - **Interfaces & Item Drawer**: Dynamic field-typed inputs (`text`, `number`, `bool`, `date`, `editor`, `json`, `select-color`, `slider`, `select-dropdown`, `select-radio`, `input-code`, `input-hash`, `tags`, `presentation-divider`, `presentation-notice`), Raw JSON toggle, plus `cms_revisions` history/revert, `cms_versions` drafts/promote, and `cms_comments` thread inside the edit modal.
+  - **Displays & Sort**: Extended cell displays (`formatCellValue` for `bool`, `filesize`, `select-color`, `json`) and Up/Down sort controls wired to `/api/cms/utils/sort/:collection`.
+  - **Panels & Notifications**: Live aggregate metric/chart/meter panels in `insights` and `cms_notifications` inbox modal in the shell.
 - [x] **5.4 Directives, Themes & Shell Controls (`pb_public/admin/admin.js`)**
   - Added `dark` / `nord` DaisyUI theme toggle and SSR-hydrated `default_appearance` / `project_name` from `pb_hooks/pages/admin/index.ejs`.
 

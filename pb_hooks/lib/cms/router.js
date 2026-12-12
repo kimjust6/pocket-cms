@@ -587,7 +587,14 @@ function registerCmsRoutes() {
 }
 
 function registerCmsHooks() {
-    registerScheduledFlows();
+    if (typeof onBootstrap === 'function') {
+        onBootstrap((e) => {
+            e.next();
+            try {
+                registerScheduledFlows();
+            } catch (_) {}
+        });
+    }
 
     onRecordAfterCreateSuccess((e) => {
         try {

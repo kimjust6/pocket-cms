@@ -15,21 +15,46 @@
             if (method === 'GET') {
                 const perm = checkCollectionPermission(authRecord, colName, 'read')
                 if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+                let col = null
+                try { col = $app.findCollectionByNameOrId(colName) } catch (_) {}
+                if (!col) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Collection not found', 404))
 
                 if (params.aggregate || params.groupBy) {
                     const aggObj = params.aggregate ? (typeof params.aggregate === 'string' ? JSON.parse(params.aggregate) : params.aggregate) : { count: '*' }
                     const groupFields = params.groupBy ? String(params.groupBy).split(',').map((s) => s.trim()).filter(Boolean) : []
-                    return response.json(200, { data: runAggregateQuery(colName, aggObj, groupFields) })
+                    const filterObj = params.filter ? (typeof params.filter === 'string' ? JSON.parse(params.filter) : params.filter) : null
+                    return response.json(200, { data: runAggregateQuery(colName, aggObj, groupFields, null, filterObj) })
                 }
 
-                const opts = parseQueryOptions(params, perm.filterExpr)
+                const opts = parseQueryOptions(params, perm.filterExpr, colName)
                 const recs = $app.findRecordsByFilter(colName, opts.filter, opts.sort, opts.limit, opts.offset) || []
-                const data = recs.map((r) => {
+                const topFields = opts.fields
+                    ? opts.fields.map((f) => (f.indexOf('.') !== -1 ? f.slice(0, f.indexOf('.')) : f))
+                    : null
+                let data = recs.map((r) => {
                     let obj = applyFieldAllowlist(recordToObj(r), perm.fields)
-                    if (opts.fields) obj = applyFieldAllowlist(obj, opts.fields)
+                    if (topFields) obj = applyFieldAllowlist(obj, topFields)
                     return obj
                 })
-                return response.json(200, { data, meta: { filter_count: data.length } })
+                data = expandRelationsOnItems(data, colName, opts.fields)
+
+                const meta = { filter_count: data.length }
+                if (params.meta) {
+                    const metaStr = String(params.meta)
+                    if (metaStr.indexOf('total_count') !== -1) {
+                        try {
+                            meta.total_count = $app.countRecords(colName, perm.filterExpr || '')
+                        } catch (_) {
+                            meta.total_count = data.length
+                        }
+                    }
+                    if (metaStr.indexOf('filter_count') !== -1) {
+                        try {
+                            meta.filter_count = $app.countRecords(colName, opts.filter || '')
+                        } catch (_) {}
+                    }
+                }
+                return response.json(200, { data, meta })
             }
             if (method === 'POST') {
                 const perm = checkCollectionPermission(authRecord, colName, 'create')
@@ -53,6 +78,60 @@
                     created.push(applyFieldAllowlist(recordToObj(rec), perm.fields))
                 }
                 return response.json(200, { data: Array.isArray(body) ? created : created[0] })
+            }
+            if (method === 'PATCH') {
+                const perm = checkCollectionPermission(authRecord, colName, 'update')
+                if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+                const body = getBody(request)
+                if (body && Array.isArray(body.keys) && body.data) {
+                    const updated = []
+                    for (let i = 0; i < body.keys.length; i++) {
+                        const rec = $app.findRecordById(colName, String(body.keys[i]))
+                        if (!rec) continue
+                        validateRecordAgainstRule(Object.assign({}, recordToObj(rec), body.data), perm.validation, perm.access)
+                        const dKeys = Object.keys(body.data)
+                        for (let j = 0; j < dKeys.length; j++) {
+                            if (dKeys[j] === 'id') continue
+                            rec.set(dKeys[j], body.data[dKeys[j]])
+                        }
+                        $app.save(rec)
+                        updated.push(applyFieldAllowlist(recordToObj(rec), perm.fields))
+                    }
+                    return response.json(200, { data: updated })
+                }
+                const existing = $app.findRecordsByFilter(colName, perm.filterExpr, '-created', 1, 0) || []
+                if (existing.length === 0) {
+                    return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Singleton item not found', 404))
+                }
+                const rec = existing[0]
+                validateRecordAgainstRule(Object.assign({}, recordToObj(rec), body), perm.validation, perm.access)
+                const keys = Object.keys(body)
+                for (let i = 0; i < keys.length; i++) {
+                    if (keys[i] === 'id') continue
+                    rec.set(keys[i], body[keys[i]])
+                }
+                $app.save(rec)
+                return response.json(200, { data: applyFieldAllowlist(recordToObj(rec), perm.fields) })
+            }
+            if (method === 'DELETE') {
+                const perm = checkCollectionPermission(authRecord, colName, 'delete')
+                if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+                const body = getBody(request)
+                const keys = Array.isArray(body) ? body : body && Array.isArray(body.keys) ? body.keys : []
+                if (keys.length === 0) {
+                    return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_PAYLOAD, 'Array of keys is required for batch delete', 400))
+                }
+                const deleted = []
+                for (let i = 0; i < keys.length; i++) {
+                    try {
+                        const rec = $app.findRecordById(colName, String(keys[i]))
+                        if (rec) {
+                            $app.delete(rec)
+                            deleted.push(String(keys[i]))
+                        }
+                    } catch (_) {}
+                }
+                return response.json(200, { data: { deleted } })
             }
             return methodNotAllowed(response)
         }

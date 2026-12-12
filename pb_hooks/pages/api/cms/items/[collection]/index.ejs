@@ -22,11 +22,15 @@
         if (method === 'GET') {
             const perm = checkCollectionPermission(authRecord, colName, 'read')
             if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+            let col = null
+            try { col = $app.findCollectionByNameOrId(colName) } catch (_) {}
+            if (!col) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Collection not found', 404))
 
             if (params.aggregate || params.groupBy) {
                 const aggObj = params.aggregate ? (typeof params.aggregate === 'string' ? JSON.parse(params.aggregate) : params.aggregate) : { count: '*' }
                 const groupFields = params.groupBy ? String(params.groupBy).split(',').map((s) => s.trim()).filter(Boolean) : []
-                return response.json(200, { data: runAggregateQuery(colName, aggObj, groupFields) })
+                const filterObj = params.filter ? (typeof params.filter === 'string' ? JSON.parse(params.filter) : params.filter) : null
+                return response.json(200, { data: runAggregateQuery(colName, aggObj, groupFields, null, filterObj) })
             }
 
             const opts = parseQueryOptions(params, perm.filterExpr, colName)

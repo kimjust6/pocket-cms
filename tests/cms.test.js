@@ -178,6 +178,10 @@ describe('CMS Aggregate & CSV Import Helpers', () => {
             () => buildAggregateSql('orders; DROP TABLE users', { count: '*' }, []),
             (err) => err.code === CMS_ERROR_CODES.INVALID_QUERY
         );
+
+        const filtered = buildAggregateSql('orders', { count: '*' }, ['status'], { status: { _eq: 'paid' }, total: { _gte: 50 } });
+        assert.equal(filtered.sql, 'SELECT "status", COUNT(*) AS "count" FROM "orders" WHERE "status" = {:p0} AND "total" >= {:p1} GROUP BY "status"');
+        assert.deepEqual(filtered.binds, { p0: 'paid', p1: 50 });
     });
 
     it('parses CSV strings with quoted commas into record objects', () => {

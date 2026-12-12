@@ -1,0 +1,55 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { resolveUserAccess } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { getMethod, getAuth, getBody, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        const access = resolveUserAccess(authRecord)
+        if (!access.appAccess && !access.adminAccess && !access.isSuperuser) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'App access required', 403))
+        }
+
+        const body = getBody(request)
+        const messages = Array.isArray(body && body.messages) ? body.messages : []
+        if (messages.length === 0 && !(body && body.prompt)) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_PAYLOAD, 'messages or prompt is required', 400))
+        }
+
+        let aiConfig = {}
+        try {
+            const settings = $app.findRecordsByFilter(CMS_COLLECTIONS.SETTINGS, '', '', 1, 0) || []
+            if (settings[0] && settings[0].get('ai_config')) {
+                aiConfig = settings[0].get('ai_config')
+            }
+        } catch (_) {}
+
+        const apiKey = (body && body.apiKey) || aiConfig.apiKey || ''
+        const endpoint = (body && body.endpoint) || aiConfig.endpoint || 'https://api.openai.com/v1/chat/completions'
+        const model = (body && body.model) || aiConfig.model || 'gpt-4o-mini'
+
+        if (!apiKey) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_PAYLOAD, 'AI API key not configured in cms_settings.ai_config', 400))
+        }
+
+        const res = $http.send({
+            url: endpoint,
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${apiKey}`,
+            },
+            body: JSON.stringify({
+                model,
+                messages: messages.length ? messages : [{ role: 'user', content: String(body.prompt) }],
+            }),
+            timeout: 30,
+        })
+
+        response.json(res.statusCode || 200, { data: res.json || res.raw })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

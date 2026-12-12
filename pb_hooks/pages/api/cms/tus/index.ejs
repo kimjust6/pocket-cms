@@ -11,7 +11,7 @@
             response.header('Tus-Resumable', '1.0.0')
             response.header('Tus-Version', '1.0.0')
             response.header('Tus-Extension', 'creation')
-            return response.noContent(204)
+            return response.json(204, null)
         }
         if (method !== 'POST') return methodNotAllowed(response)
 

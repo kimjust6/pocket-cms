@@ -145,6 +145,13 @@
                 return (await request('/api/cms/users/me')).data;
             },
 
+            async updateMe(payload) {
+                return (await request('/api/cms/users/me', {
+                    method: 'PATCH',
+                    body: JSON.stringify(payload),
+                })).data;
+            },
+
             async serverInfo() {
                 return (await request('/api/cms/server/info')).data;
             },
