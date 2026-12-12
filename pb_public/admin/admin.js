@@ -114,6 +114,11 @@
             const newFieldChoices = ref('');
             const collectionMetaForm = ref({ icon: '', note: '', singleton: false, hidden: false, sort_field: '', archive_field: '' });
             const collectionRelations = ref([]);
+            const showPermissionMatrix = ref(false);
+            const rbacPolicyList = ref([]);
+            const rbacSelectedPolicy = ref('');
+            const rbacPermissions = ref([]);
+            const o2mRelatedList = ref([]);
             const newRelManyField = ref('');
             const newRelOneCollection = ref('');
             const serverInfoData = ref(null);
@@ -693,6 +698,50 @@
                 }
             }
 
+            async function loadRbacMatrix() {
+                showPermissionMatrix.value = true;
+                try {
+                    const [polRes, permRes] = await Promise.all([
+                        sdk.readItems('cms_policies', { limit: 100 }),
+                        sdk.readItems('cms_permissions', { limit: 500 }),
+                    ]);
+                    rbacPolicyList.value = polRes.data || [];
+                    rbacPermissions.value = permRes.data || [];
+                    if (!rbacSelectedPolicy.value && rbacPolicyList.value.length > 0) {
+                        rbacSelectedPolicy.value = rbacPolicyList.value[0].id;
+                    }
+                } catch (err) {
+                    notify(err.message, 'error');
+                }
+            }
+
+            function findPolicyPerm(colName, action) {
+                return rbacPermissions.value.find(
+                    (p) => p.policy === rbacSelectedPolicy.value && p.collection === colName && p.action === action
+                );
+            }
+
+            async function togglePolicyPerm(colName, action) {
+                if (!rbacSelectedPolicy.value) return;
+                const existing = findPolicyPerm(colName, action);
+                try {
+                    if (existing) {
+                        await sdk.deleteItem('cms_permissions', existing.id);
+                        rbacPermissions.value = rbacPermissions.value.filter((p) => p.id !== existing.id);
+                    } else {
+                        const created = await sdk.createItem('cms_permissions', {
+                            policy: rbacSelectedPolicy.value,
+                            collection: colName,
+                            action,
+                            fields: ['*'],
+                        });
+                        rbacPermissions.value.push(created);
+                    }
+                } catch (err) {
+                    notify(err.message, 'error');
+                }
+            }
+
             async function loadPickerOptions() {
                 const hasFile = editableFields.value.some((f) => f.type === 'file' || f.meta?.interface === 'file' || f.meta?.interface === 'file-image');
                 if (hasFile && fileOptions.value.length === 0) {
@@ -772,8 +821,30 @@
                 itemRevisions.value = [];
                 itemVersions.value = [];
                 itemComments.value = [];
+                o2mRelatedList.value = [];
                 showItemModal.value = true;
                 loadPickerOptions();
+                try {
+                    const o2mRes = await sdk.readItems('cms_relations', {
+                        filter: { one_collection: { _eq: activeCollection.value } },
+                        limit: 20,
+                    });
+                    const o2mRels = o2mRes.data || [];
+                    const relGroups = [];
+                    for (const rel of o2mRels) {
+                        if (!rel.many_collection || !rel.many_field) continue;
+                        const childRes = await sdk.readItems(rel.many_collection, {
+                            filter: { [rel.many_field]: { _eq: item.id } },
+                            limit: 20,
+                        });
+                        relGroups.push({
+                            collection: rel.many_collection,
+                            field: rel.many_field,
+                            items: childRes.data || [],
+                        });
+                    }
+                    o2mRelatedList.value = relGroups;
+                } catch (_) {}
 
                 try {
                     const [revs, cmts, vers] = await Promise.all([
@@ -1561,6 +1632,14 @@
                 newFieldChoices,
                 collectionMetaForm,
                 collectionRelations,
+                showPermissionMatrix,
+                rbacPolicyList,
+                rbacSelectedPolicy,
+                rbacPermissions,
+                o2mRelatedList,
+                loadRbacMatrix,
+                findPolicyPerm,
+                togglePolicyPerm,
                 newRelManyField,
                 newRelOneCollection,
                 saveCollectionMeta,
@@ -2030,15 +2109,41 @@
                         </div>
 
                         <div v-else-if="settingsTab === 'rbac'" class="space-y-4">
-                            <div class="flex gap-2">
+                            <div class="flex flex-wrap gap-2">
                                 <button v-for="rc in ['cms_roles', 'cms_policies', 'cms_access', 'cms_permissions']" :key="rc"
-                                    @click="loadCollectionData(rc)"
-                                    :class="['btn btn-xs', activeCollection === rc ? 'btn-primary' : 'btn-outline']">
+                                    @click="showPermissionMatrix = false; loadCollectionData(rc)"
+                                    :class="['btn btn-xs', !showPermissionMatrix && activeCollection === rc ? 'btn-primary' : 'btn-outline']">
                                     {{ rc }}
                                 </button>
-                                <button @click="openCreateItem" class="btn btn-primary btn-xs ml-auto">+ Add {{ activeCollection }}</button>
+                                <button @click="loadRbacMatrix" :class="['btn btn-xs', showPermissionMatrix ? 'btn-primary' : 'btn-outline']">Permission Matrix</button>
+                                <button v-if="!showPermissionMatrix" @click="openCreateItem" class="btn btn-primary btn-xs ml-auto">+ Add {{ activeCollection }}</button>
                             </div>
-                            <div class="overflow-x-auto rounded-lg bg-base-100 shadow">
+                            <div v-if="showPermissionMatrix" class="space-y-3 rounded-lg bg-base-100 p-4 shadow">
+                                <div class="flex items-center gap-3">
+                                    <span class="text-xs font-bold uppercase opacity-60">Policy:</span>
+                                    <select v-model="rbacSelectedPolicy" class="select select-bordered select-xs">
+                                        <option v-for="pol in rbacPolicyList" :key="pol.id" :value="pol.id">{{ pol.name || pol.id }}</option>
+                                    </select>
+                                </div>
+                                <div class="overflow-x-auto">
+                                    <table class="table table-xs">
+                                        <thead>
+                                            <tr><th>Collection</th><th>Create</th><th>Read</th><th>Update</th><th>Delete</th><th>Share</th></tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr v-for="c in collections" :key="c.collection">
+                                                <td class="font-mono">{{ c.collection }}</td>
+                                                <td v-for="act in ['create', 'read', 'update', 'delete', 'share']" :key="act">
+                                                    <input type="checkbox" class="checkbox checkbox-xs"
+                                                        :checked="Boolean(findPolicyPerm(c.collection, act))"
+                                                        @change="togglePolicyPerm(c.collection, act)" />
+                                                </td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                            <div v-else class="overflow-x-auto rounded-lg bg-base-100 shadow">
                                 <table class="table table-zebra table-sm">
                                     <thead>
                                         <tr>
@@ -2312,6 +2417,19 @@
                                 <input v-else-if="f.meta?.interface === 'tags'" v-model="itemForm[f.field]" type="text" placeholder="Comma-separated tags" class="input input-bordered input-sm w-full" />
                                 <input v-else v-model="itemForm[f.field]" type="text" class="input input-bordered input-sm w-full" />
                             </template>
+                        </div>
+                    </div>
+
+                    <!-- O2M Related Items (when editing existing item) -->
+                    <div v-if="editingItem && o2mRelatedList.length > 0" class="mt-4 border-t border-base-300 pt-3">
+                        <h4 class="mb-2 text-xs font-bold uppercase opacity-60">Related Items (O2M)</h4>
+                        <div class="space-y-2">
+                            <div v-for="grp in o2mRelatedList" :key="grp.collection + grp.field" class="rounded bg-base-200 p-2 text-xs">
+                                <div class="font-bold mb-1">{{ grp.collection }} ({{ grp.items.length }})</div>
+                                <div class="flex flex-wrap gap-1">
+                                    <span v-for="ci in grp.items" :key="ci.id" class="badge badge-sm badge-outline">{{ ci.title || ci.name || ci.id }}</span>
+                                </div>
+                            </div>
                         </div>
                     </div>
 

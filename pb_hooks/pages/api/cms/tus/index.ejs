@@ -22,7 +22,7 @@
         const uploadId = randomString(24)
         const uploadLen = parseInt(request.header.get('Upload-Length') || '0', 10) || 0
         const metadataRaw = request.header.get('Upload-Metadata') || ''
-        const metaDir = `${__hooks}/../pb_data/tus_tmp`
+        const metaDir = typeof $app.dataDir === 'function' ? `${$app.dataDir()}/tus_tmp` : `${__hooks}/../pb_data/tus_tmp`
         try {
             $os.mkdirAll(metaDir, 0o755)
         } catch (_) {}

@@ -2,6 +2,7 @@
     const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
     const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
     const { checkCollectionPermission } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { randomString } = require(`${__hooks}/lib/cms/auth.js`)
     const { getMethod, getAuth, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
 
     try {
@@ -11,28 +12,79 @@
         if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
 
         const uploadId = params.id
-        const metaDir = `${__hooks}/../pb_data/tus_tmp`
+        const metaDir = typeof $app.dataDir === 'function' ? `${$app.dataDir()}/tus_tmp` : `${__hooks}/../pb_data/tus_tmp`
+
+        if (!uploadId) {
+            if (method === 'OPTIONS') {
+                response.header('Tus-Resumable', '1.0.0')
+                response.header('Tus-Version', '1.0.0')
+                response.header('Tus-Extension', 'creation')
+                return response.json(204, null)
+            }
+            if (method === 'POST') {
+                const newId = randomString(24)
+                const uploadLen = parseInt(request.header('Upload-Length') || '0', 10) || 0
+                const metadataRaw = request.header('Upload-Metadata') || ''
+                try { $os.mkdirAll(metaDir, 0o755) } catch (_) {}
+                $os.writeFile(`${metaDir}/${newId}.bin`, '', 0o644)
+                $os.writeFile(
+                    `${metaDir}/${newId}.json`,
+                    JSON.stringify({
+                        id: newId,
+                        length: uploadLen,
+                        offset: 0,
+                        metadata: metadataRaw,
+                        uploaded_by: authRecord ? authRecord.id : '',
+                    }),
+                    0o644
+                )
+                response.header('Tus-Resumable', '1.0.0')
+                response.header('Location', `/api/cms/tus/${newId}`)
+                return response.json(201, { data: { id: newId, offset: 0, length: uploadLen } })
+            }
+            return methodNotAllowed(response)
+        }
+
+        function bytesToString(b) {
+            if (typeof b === 'string') return b
+            if (!b || typeof b.length !== 'number') return ''
+            let s = ''
+            for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i] & 0xff)
+            return s
+        }
+
         const metaPath = `${metaDir}/${uploadId}.json`
         const binPath = `${metaDir}/${uploadId}.bin`
 
         let meta = null
         try {
-            meta = JSON.parse(toString($os.readFile(metaPath)))
+            meta = JSON.parse(bytesToString($os.readFile(metaPath)))
         } catch (_) {
             return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'TUS upload not found', 404))
         }
 
-        if (method === 'HEAD') {
+        if (method === 'HEAD' || method === 'GET') {
             response.header('Tus-Resumable', '1.0.0')
             response.header('Upload-Offset', String(meta.offset || 0))
             response.header('Upload-Length', String(meta.length || 0))
-            return response.json(200, null)
+            return response.json(200, { data: meta })
         }
 
         if (method === 'PATCH') {
-            const rawChunk = request.body ? (typeof request.body === 'function' ? request.body() : request.body) : ''
-            const existing = $os.readFile(binPath)
-            const nextBytes = toString(existing) + (typeof rawChunk === 'string' ? rawChunk : JSON.stringify(rawChunk))
+            let rawChunk = ''
+            try {
+                if (typeof readerToString === 'function' && request.event && request.event.request && request.event.request.body) {
+                    rawChunk = readerToString(request.event.request.body)
+                } else {
+                    const b = typeof request.body === 'function' ? request.body() : request.body
+                    rawChunk = typeof b === 'string' ? b : JSON.stringify(b)
+                }
+            } catch (_) {
+                const b = typeof request.body === 'function' ? request.body() : request.body
+                rawChunk = typeof b === 'string' ? b : JSON.stringify(b)
+            }
+            const existing = bytesToString($os.readFile(binPath))
+            const nextBytes = existing + rawChunk
             $os.writeFile(binPath, nextBytes, 0o644)
             meta.offset = nextBytes.length
             $os.writeFile(metaPath, JSON.stringify(meta), 0o644)

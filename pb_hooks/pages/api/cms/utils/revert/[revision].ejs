@@ -19,13 +19,12 @@
         const target = $app.findRecordById(colName, itemId)
         if (!target) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Target item not found', 404))
 
-        let snap = rev.get('data')
-        if (typeof snap === 'string') {
-            try {
-                snap = JSON.parse(snap)
-            } catch (_) {
-                snap = null
-            }
+        let snap = null
+        try {
+            const rawStr = typeof rev.getString === 'function' ? rev.getString('data') : JSON.stringify(rev.get('data'))
+            snap = rawStr ? JSON.parse(rawStr) : null
+        } catch (_) {
+            snap = null
         }
         if (!snap || typeof snap !== 'object') {
             return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_PAYLOAD, 'Revision has no snapshot data', 400))

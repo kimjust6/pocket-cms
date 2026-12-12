@@ -48,7 +48,9 @@ function logActivityAndRevision(params, app) {
             activityRec.set('origin', origin || '');
             pb.save(activityRec);
         }
-    } catch (_) {}
+    } catch (err) {
+        try { pb.logger().error('[CMS] activity save error', 'error', String(err)); } catch (_) {}
+    }
 
     try {
         const revCol = pb.findCollectionByNameOrId(CMS_COLLECTIONS.REVISIONS);
@@ -61,7 +63,9 @@ function logActivityAndRevision(params, app) {
             if (delta) revRec.set('delta', delta);
             pb.save(revRec);
         }
-    } catch (_) {}
+    } catch (err) {
+        try { pb.logger().error('[CMS] revision save error', 'error', String(err)); } catch (_) {}
+    }
 
     return activityRec;
 }
