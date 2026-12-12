@@ -78,7 +78,14 @@ function promoteVersion(versionId, app) {
 
     const collection = version.get('collection');
     const itemId = version.get('item');
-    const delta = version.get('delta');
+    let delta = null;
+    try {
+        const rawStr = typeof version.getString === 'function' ? version.getString('delta') : null;
+        if (rawStr) delta = JSON.parse(rawStr);
+        else delta = version.get('delta');
+    } catch (_) {
+        delta = version.get('delta');
+    }
 
     const target = pb.findRecordById(collection, itemId);
     if (!target) {

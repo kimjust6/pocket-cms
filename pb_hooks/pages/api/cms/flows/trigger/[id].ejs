@@ -3,10 +3,12 @@
     const { getMethod, getAuth, getBody, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
 
     try {
-        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const method = getMethod(request)
+        if (method !== 'POST' && method !== 'GET') return methodNotAllowed(response)
         const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
         const accountability = authRecord ? { user: authRecord.id } : null
-        response.json(200, { data: runFlow(params.id, getBody(request), accountability) })
+        const payload = method === 'GET' ? Object.assign({}, params || {}) : getBody(request)
+        response.json(200, { data: runFlow(params.id, payload, accountability) })
     } catch (err) {
         sendError(response, err)
     }

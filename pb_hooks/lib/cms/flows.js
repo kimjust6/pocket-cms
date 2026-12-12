@@ -223,7 +223,14 @@ function runFlow(flowId, triggerPayload, accountability, deps) {
     const opRecs = pb.findRecordsByFilter(CMS_COLLECTIONS.OPERATIONS, `flow = '${safeFlowId}'`, '', 200, 0) || [];
     const opMap = {};
     for (let i = 0; i < opRecs.length; i++) {
-        const o = recordToObj(opRecs[i]);
+        const rec = opRecs[i];
+        const o = recordToObj(rec);
+        if (typeof rec.getString === 'function') {
+            try {
+                const rawOpts = rec.getString('options');
+                if (rawOpts) o.options = JSON.parse(rawOpts);
+            } catch (_) {}
+        }
         opMap[o.id] = o;
     }
 

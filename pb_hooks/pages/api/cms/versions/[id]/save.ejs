@@ -14,15 +14,14 @@
         if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
 
         const body = getBody(request)
-        let currentDelta = version.get('delta')
-        if (typeof currentDelta === 'string') {
-            try {
-                currentDelta = JSON.parse(currentDelta)
-            } catch (_) {
-                currentDelta = {}
-            }
+        let currentDelta = {}
+        try {
+            const rawStr = typeof version.getString === 'function' ? version.getString('delta') : JSON.stringify(version.get('delta'))
+            currentDelta = rawStr ? JSON.parse(rawStr) : {}
+        } catch (_) {
+            currentDelta = {}
         }
-        const nextDelta = Object.assign({}, currentDelta && typeof currentDelta === 'object' ? currentDelta : {}, body || {})
+        const nextDelta = Object.assign({}, currentDelta, body || {})
         version.set('delta', nextDelta)
         version.set('date_updated', new Date().toISOString())
         if (authRecord && authRecord.id) version.set('user_updated', authRecord.id)

@@ -756,6 +756,51 @@
                 }
             }
 
+            async function duplicateItem(item) {
+                const target = item || editingItem.value;
+                if (!target) return;
+                try {
+                    const copy = Object.assign({}, target);
+                    delete copy.id;
+                    delete copy.created;
+                    delete copy.updated;
+                    await sdk.createItem(activeCollection.value, copy);
+                    showItemModal.value = false;
+                    await loadCollectionData(activeCollection.value);
+                } catch (err) {
+                    errorMsg.value = err.message || 'Duplicate failed';
+                }
+            }
+
+            async function shareCurrentItem() {
+                if (!editingItem.value) return;
+                const password = prompt('Optional share password (leave blank for public):', '');
+                if (password === null) return;
+                try {
+                    const created = await sdk.createItem('cms_shares', {
+                        name: `${activeCollection.value}:${editingItem.value.id}`,
+                        collection: activeCollection.value,
+                        item: editingItem.value.id,
+                        password: password || '',
+                    });
+                    const shareUrl = `${window.location.origin}/shared/${created.id}`;
+                    prompt('Share link created (copy URL):', shareUrl);
+                } catch (err) {
+                    errorMsg.value = err.message || 'Failed to create share link';
+                }
+            }
+
+            async function deleteExistingField(fieldName) {
+                if (!activeCollection.value || !fieldName) return;
+                if (!confirm(`Delete field "${fieldName}" from ${activeCollection.value}?`)) return;
+                try {
+                    await sdk.deleteField(activeCollection.value, fieldName);
+                    await loadCollectionData(activeCollection.value);
+                } catch (err) {
+                    errorMsg.value = err.message || 'Failed to delete field';
+                }
+            }
+
             function runCommandItem(entry) {
                 showCommandPalette.value = false;
                 commandQuery.value = '';
@@ -1070,6 +1115,9 @@
                 toggleRawJsonMode,
                 saveItem,
                 removeItem,
+                duplicateItem,
+                shareCurrentItem,
+                deleteExistingField,
                 runImport,
                 createNewCollection,
                 deleteActiveCollection,
@@ -1411,8 +1459,9 @@
                                 <div v-if="activeCollection && fields.length > 0" class="mt-4">
                                     <div class="text-xs font-bold uppercase opacity-60 mb-2">Fields in {{ activeCollection }}</div>
                                     <div class="flex flex-wrap gap-1.5">
-                                        <span v-for="f in fields" :key="f.field" class="badge badge-outline badge-sm">
-                                            {{ f.field }} <span class="ml-1 opacity-60">({{ f.type }})</span>
+                                        <span v-for="f in fields" :key="f.field" class="badge badge-outline badge-sm gap-1">
+                                            {{ f.field }} <span class="opacity-60">({{ f.type }})</span>
+                                            <button v-if="f.field !== 'id' && f.field !== 'created' && f.field !== 'updated'" @click="deleteExistingField(f.field)" class="text-error hover:font-bold" title="Delete field">×</button>
                                         </span>
                                     </div>
                                 </div>
@@ -1658,6 +1707,8 @@
                     </div>
 
                     <div class="modal-action">
+                        <button v-if="editingItem" @click="shareCurrentItem" class="btn btn-outline btn-sm mr-auto">Share Link</button>
+                        <button v-if="editingItem" @click="duplicateItem(editingItem)" class="btn btn-outline btn-sm">Duplicate</button>
                         <button @click="showItemModal = false" class="btn btn-ghost btn-sm">Cancel</button>
                         <button @click="saveItem" class="btn btn-primary btn-sm">Save</button>
                     </div>

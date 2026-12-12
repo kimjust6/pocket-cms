@@ -178,6 +178,12 @@
                 })).data;
             },
 
+            async deleteField(collection, field) {
+                return await request(`/api/cms/fields/${encodeURIComponent(collection)}/${encodeURIComponent(field)}`, {
+                    method: 'DELETE',
+                });
+            },
+
             async readItems(collection, query) {
                 const params = new URLSearchParams();
                 if (query) {

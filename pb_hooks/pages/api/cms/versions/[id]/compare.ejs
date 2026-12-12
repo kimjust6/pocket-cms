@@ -19,15 +19,14 @@
         if (!mainRec) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Target item not found', 404))
         const mainObj = recordToObj(mainRec)
 
-        let delta = version.get('delta')
-        if (typeof delta === 'string') {
-            try {
-                delta = JSON.parse(delta)
-            } catch (_) {
-                delta = {}
-            }
+        let delta = {}
+        try {
+            const rawStr = typeof version.getString === 'function' ? version.getString('delta') : JSON.stringify(version.get('delta'))
+            delta = rawStr ? JSON.parse(rawStr) : {}
+        } catch (_) {
+            delta = {}
         }
-        const current = Object.assign({}, mainObj, delta && typeof delta === 'object' ? delta : {})
+        const current = Object.assign({}, mainObj, delta)
         const mainUpdated = mainObj.updated || ''
         const versionCreated = version.getString('date_created') || version.getString('created') || ''
         const outdated = Boolean(mainUpdated && versionCreated && mainUpdated > versionCreated)

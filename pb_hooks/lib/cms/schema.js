@@ -47,7 +47,7 @@ function listCollections(app) {
             },
             schema: {
                 name: c.name,
-                type: c.type,
+                type: typeof c.type === 'function' ? c.type() : c.type,
                 system: Boolean(c.system),
             },
         });
@@ -175,7 +175,7 @@ function listFields(collectionName, app) {
         out.push({
             collection: collectionName,
             field: f.name,
-            type: f.type,
+            type: typeof f.type === 'function' ? f.type() : f.type,
             meta: {
                 collection: collectionName,
                 field: f.name,
@@ -193,7 +193,7 @@ function listFields(collectionName, app) {
             },
             schema: {
                 name: f.name,
-                type: f.type,
+                type: typeof f.type === 'function' ? f.type() : f.type,
                 system: Boolean(f.system),
             },
         });
