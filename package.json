@@ -10,7 +10,7 @@
     "js": "node scripts/build-js.mjs",
     "build": "tailwindcss -i ./pb_hooks/pages/app.tailwind.css -o ./pb_hooks/pages/app.css --minify && node scripts/build-js.mjs",
     "push2": "npm run build && node scripts/patch-phio.mjs && npx phio deploy my-blog -e pb_data \"pb_data/**/*\" \"pb_migrations/*.db*\" package.json bun.lock bun.lockb patches \"patches/**/*\" \"tests/**/*\"",
-    "push": "npm run build && node scripts/patch-phio.mjs && npx phio deploy mlt-blog -e pb_data \"pb_data/**/*\" \"pb_migrations/*.db*\" package.json bun.lock bun.lockb patches \"patches/**/*\" \"tests/**/*\"",
+    "push": "npm run build && node scripts/patch-phio.mjs && npx phio deploy directus -e pb_data \"pb_data/**/*\" \"pb_migrations/*.db*\" package.json bun.lock bun.lockb patches \"patches/**/*\" \"tests/**/*\"",
     "login": "npx phio login",
     "update": "pocketbase update",
     "typegen": "node scripts/typegen.mjs",
