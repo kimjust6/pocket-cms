@@ -12,6 +12,7 @@
         setup() {
             const authenticated = ref(sdk.isAuthenticated());
             const activeModule = ref('content');
+            const activeLayout = ref('tabular');
             const settingsTab = ref('data-model');
             const loading = ref(false);
             const errorMsg = ref('');
@@ -44,6 +45,7 @@
             const newCollectionName = ref('');
             const newFieldName = ref('');
             const newFieldType = ref('string');
+            const insightMetrics = ref([]);
 
             let unsubscribeRealtime = null;
 
@@ -142,11 +144,42 @@
 
             function switchModule(mod) {
                 activeModule.value = mod;
-                if (mod === 'files') loadCollectionData('cms_files');
-                else if (mod === 'users') loadCollectionData('users');
+                if (mod === 'files') {
+                    activeLayout.value = 'cards';
+                    loadCollectionData('cms_files');
+                } else if (mod === 'users') loadCollectionData('users');
                 else if (mod === 'activity') loadCollectionData('cms_activity');
                 else if (mod === 'flows') loadCollectionData('cms_flows');
-                else if (mod === 'insights') loadCollectionData('cms_dashboards');
+                else if (mod === 'insights') loadInsights();
+            }
+
+            async function loadInsights() {
+                await loadCollectionData('cms_panels');
+                const cols = userCollections.value.slice(0, 4);
+                const metrics = [];
+                for (const c of cols) {
+                    try {
+                        const rows = await sdk.readAggregate(c.collection, { count: '*' });
+                        metrics.push({ label: c.collection, value: rows[0] ? rows[0].count : 0 });
+                    } catch (_) {}
+                }
+                insightMetrics.value = metrics;
+            }
+
+            async function handleFileUpload(evt) {
+                const file = evt.target && evt.target.files && evt.target.files[0];
+                if (!file) return;
+                errorMsg.value = '';
+                loading.value = true;
+                try {
+                    await sdk.uploadFile(file);
+                    await loadCollectionData('cms_files');
+                } catch (err) {
+                    errorMsg.value = err.message || 'Upload failed';
+                } finally {
+                    loading.value = false;
+                    evt.target.value = '';
+                }
             }
 
             function openCreateItem() {
@@ -296,6 +329,7 @@
             return {
                 authenticated,
                 activeModule,
+                activeLayout,
                 settingsTab,
                 loading,
                 errorMsg,
@@ -322,9 +356,11 @@
                 newCollectionName,
                 newFieldName,
                 newFieldType,
+                insightMetrics,
                 handleLogin,
                 handleLogout,
                 switchModule,
+                handleFileUpload,
                 loadCollectionData,
                 openCreateItem,
                 openEditItem,
@@ -411,6 +447,14 @@
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
                             <input v-if="activeModule !== 'settings'" v-model="searchQuery" class="input input-bordered input-sm w-48" placeholder="Filter items..." />
+                            <div v-if="activeModule !== 'settings' && activeModule !== 'insights'" class="join">
+                                <button @click="activeLayout = 'tabular'" :class="['btn btn-sm join-item', activeLayout === 'tabular' ? 'btn-active' : 'btn-outline']">Table</button>
+                                <button @click="activeLayout = 'cards'" :class="['btn btn-sm join-item', activeLayout === 'cards' ? 'btn-active' : 'btn-outline']">Cards</button>
+                            </div>
+                            <label v-if="activeModule === 'files'" class="btn btn-secondary btn-sm cursor-pointer">
+                                Upload File
+                                <input type="file" class="hidden" @change="handleFileUpload" />
+                            </label>
                             <button v-if="activeCollection && activeModule !== 'settings'" @click="showImportModal = true" class="btn btn-outline btn-sm">Import</button>
                             <a v-if="activeCollection && activeModule !== 'settings'" :href="sdk.getExportUrl(activeCollection)" target="_blank" class="btn btn-outline btn-sm">Export JSON</a>
                             <button v-if="activeCollection && activeModule !== 'settings'" @click="openCreateItem" class="btn btn-primary btn-sm">+ Create Item</button>
@@ -419,8 +463,36 @@
 
                     <div v-if="errorMsg" class="alert alert-error mb-4 text-sm">{{ errorMsg }}</div>
 
+                    <!-- Insights Module -->
+                    <div v-if="activeModule === 'insights'" class="space-y-6">
+                        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                            <div v-for="m in insightMetrics" :key="m.label" class="stat rounded-lg bg-base-100 shadow">
+                                <div class="stat-title capitalize">{{ m.label }}</div>
+                                <div class="stat-value text-primary">{{ m.value }}</div>
+                                <div class="stat-desc">Total records</div>
+                            </div>
+                        </div>
+                        <div class="overflow-x-auto rounded-lg bg-base-100 shadow">
+                            <table class="table table-zebra table-sm">
+                                <thead><tr><th>Panel ID</th><th>Name</th><th>Type</th><th>Collection</th><th class="text-right">Actions</th></tr></thead>
+                                <tbody>
+                                    <tr v-for="p in filteredItems" :key="p.id">
+                                        <td class="font-mono text-xs">{{ p.id }}</td>
+                                        <td>{{ p.name }}</td>
+                                        <td><span class="badge badge-sm">{{ p.type }}</span></td>
+                                        <td>{{ p.options?.collection }}</td>
+                                        <td class="text-right">
+                                            <button @click="openEditItem(p)" class="btn btn-ghost btn-xs">Edit</button>
+                                            <button @click="removeItem(p.id)" class="btn btn-ghost btn-xs text-error">Delete</button>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
                     <!-- Settings Module -->
-                    <div v-if="activeModule === 'settings'">
+                    <div v-else-if="activeModule === 'settings'">
                         <div class="tabs tabs-boxed mb-6 w-fit">
                             <a :class="['tab', { 'tab-active': settingsTab === 'data-model' }]" @click="settingsTab = 'data-model'">Data Model</a>
                             <a :class="['tab', { 'tab-active': settingsTab === 'rbac' }]" @click="settingsTab = 'rbac'; loadCollectionData('cms_policies')">Roles & Policies</a>
@@ -502,6 +574,23 @@
                                     <input v-model="settings.default_language" class="input input-bordered input-sm" />
                                 </label>
                                 <button @click="saveProjectSettings" class="btn btn-primary btn-sm mt-4">Save Settings</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Cards Layout -->
+                    <div v-else-if="activeLayout === 'cards'" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        <div v-for="item in filteredItems" :key="item.id" class="card bg-base-100 shadow">
+                            <figure v-if="activeCollection === 'cms_files' && item.type && item.type.startsWith('image/')" class="h-36 bg-base-300">
+                                <img :src="sdk.getAssetUrl(item.id, 400, 400)" :alt="item.title || item.filename_download" class="h-full w-full object-cover" />
+                            </figure>
+                            <div class="card-body p-4">
+                                <h3 class="card-title truncate text-sm">{{ item.title || item.name || item.filename_download || item.id }}</h3>
+                                <p class="truncate text-xs opacity-60">{{ item.status || item.type || item.collection || item.id }}</p>
+                                <div class="card-actions justify-end pt-2">
+                                    <button @click="openEditItem(item)" class="btn btn-ghost btn-xs">Edit</button>
+                                    <button @click="removeItem(item.id)" class="btn btn-ghost btn-xs text-error">Delete</button>
+                                </div>
                             </div>
                         </div>
                     </div>

@@ -50,6 +50,23 @@
                 created.push(applyFieldAllowlist(recordToObj(rec), perm.fields))
             }
             response.json(200, { data: Array.isArray(body) ? created : created[0] })
+        } else if (method === 'PATCH') {
+            const perm = checkCollectionPermission(authRecord, colName, 'update')
+            if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+            const body = getBody(request)
+            const existing = $app.findRecordsByFilter(colName, perm.filterExpr, '-created', 1, 0) || []
+            if (existing.length === 0) {
+                return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Singleton item not found', 404))
+            }
+            const rec = existing[0]
+            validateRecordAgainstRule(Object.assign({}, recordToObj(rec), body), perm.validation, perm.access)
+            const keys = Object.keys(body)
+            for (let i = 0; i < keys.length; i++) {
+                if (keys[i] === 'id') continue
+                rec.set(keys[i], body[keys[i]])
+            }
+            $app.save(rec)
+            response.json(200, { data: applyFieldAllowlist(recordToObj(rec), perm.fields) })
         } else {
             methodNotAllowed(response)
         }

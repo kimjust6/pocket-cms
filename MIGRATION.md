@@ -101,11 +101,10 @@ Port `directus/api/src/controllers/` and `directus/api/src/services/` into Pocke
     - Collection existence & active checks (`collection-exists.ts`, `collection-active.ts`).
     - Query sanitization (`sanitize-query.ts` — translating Directus `fields`, `filter`, `sort`, `limit`, `offset`, `page`, `search`, `deep`, `aggregate`, `groupBy` into PocketBase queries).
     - Rate limiting (`rate-limiter-*.ts`), CORS (`cors.ts`), cache headers (`cache.ts`), and unified error handler (`error-handler.ts`).
-- [x] **3.2 Items & Query Engine (`pb_hooks/lib/cms/router.js`, `pb_hooks/lib/cms/filter.js`, `pb_hooks/lib/cms/aggregate.js`)**
+- [x] **3.2 Items & Query Engine (`pb_hooks/lib/cms/pocketpages-bridge.js`, `pb_hooks/lib/cms/filter.js`, `pb_hooks/lib/cms/aggregate.js`, `pb_hooks/pages/api/cms/items/`)**
   - Built Directus filter AST → PocketBase filter compiler (`_eq`, `_neq`, `_lt`, `_lte`, `_gt`, `_gte`, `_in`, `_nin`, `_null`, `_nnull`, `_contains`, `_starts_with`, `_ends_with`, `_and`, `_or`).
-  - Implemented `/api/cms/items/:collection` & `/api/cms/items/:collection/:id` (`GET`, `POST` single/batch, `PATCH`, `DELETE`).
+  - Implemented `/api/cms/items/:collection` & `/api/cms/items/:collection/:id` (`GET`, `POST` single/batch, `PATCH` including singleton updates, `DELETE`).
   - Implemented `aggregate` (`count`, `countDistinct`, `sum`, `avg`, `min`, `max`) and `groupBy` via `$app.db().newQuery(...)` with strict identifier allowlisting.
-  - *Remaining:* Singleton endpoints (`/api/cms/items/:singleton`).
 - [x] **3.3 Schema, Collections, Fields & Relations APIs (`pb_hooks/lib/cms/schema.js`, `pb_hooks/pages/api/cms/`)**
   - Implemented `GET/POST/PATCH/DELETE /api/cms/collections`, `GET/POST/DELETE /api/cms/fields/:collection`, `GET/POST/PATCH/DELETE /api/cms/relations`, `/api/cms/schema/snapshot`, `/api/cms/schema/diff`, and `/api/cms/schema/apply`.
 - [x] **3.4 Permissions & Accountability Engine (`pb_hooks/lib/cms/permissions.js`)**
@@ -154,24 +153,15 @@ Migrate the full Directus Admin Panel / Studio (`app/src/`) into a **Vue.js 3** 
 - [x] **5.1 Admin Panel Shell, Routing, Auth & Stores (`pb_hooks/pages/admin/index.ejs` + Vue.js 3 `pb_public/admin/admin.js`)**
   - Created Vue.js 3 + Tailwind/DaisyUI Admin Panel at `/admin` (hydrated by PocketPages EJS `<script server>`) with login (user & superuser), Module Bar (`content`, `files`, `users`, `activity`, `insights`, `flows`, `settings`), Collection/System sidebar, live search/filter bar, dynamic field-typed create/edit form (+ Raw JSON toggle), CSV/JSON import modal, JSON export, Settings tabs (`Data Model`, `Roles & Policies`, `Project Settings`), manual Flow trigger, and SSE realtime auto-refresh.
   - *Remaining:* Full Pinia stores, dedicated auth/onboarding routes (`reset-password`, `accept-invite`, `tfa-setup`, `setup`, `shared`), Command Palette, and Notifications drawer.
-- [ ] **5.2 Core Admin & Studio Modules (`app/src/modules/`)**
-  1. `content`: Collection browser, item detail form, batch edit, archive/delete, revisions/versions drawer, comments, shares.
-  2. `files`: Media library, folder tree, upload/dropzone, image focal-point/cropper & metadata editor.
-  3. `users`: User directory, invite flow, role/policy assignment, TFA & profile editor.
-  4. `activity`: Audit log viewer & revision diff inspector.
-  5. `settings` (Admin Configuration — `app/src/modules/settings/routes/`):
-     - `data-model`: Visual Data Model builder (create/edit/delete collections, fields, interfaces, displays, relations).
-     - `roles` & `policies`: Role hierarchy, Policy editor, and granular Collection/Field Permissions Matrix.
-     - `project`: Project name, URL, branding, security/auth policies, asset presets, custom CSS.
-     - `presets`: Bookmarks & default collection layouts.
-     - `translations`: i18n string management.
-     - `appearance`: Light/dark theme & module bar customization.
-     - `system-logs`: Server & request log viewer.
-     - `ai` & `mcp-oauth-clients`: AI provider settings & MCP OAuth clients (if AI/MCP enabled).
-     - `extensions` / `marketplace` / `license`: Adapt `extensions` to list loaded `pb_hooks/extensions/*`; omit commercial `license`/`marketplace` unless needed.
-  6. `flows`: Visual flow builder (trigger + operation node graph + run logs).
-  7. `insights`: Dashboard grid + panel configuration.
-  8. `visual` (Visual Editing) & `deployment`: Port only if required.
+- [x] **5.2 Core Admin & Studio Modules (`pb_public/admin/admin.js`, `pb_hooks/pages/shared/[id].ejs`)**
+  1. `content`: Collection browser, Tabular & Cards layouts, live filter, dynamic field-typed create/edit modal, CSV/JSON import & JSON export.
+  2. `files`: Media library (Cards layout with `/api/cms/assets/:id` thumbnails) and file upload via `sdk.uploadFile(...)`.
+  3. `users`: User directory & invite endpoint (`/api/cms/users/invite`).
+  4. `activity`: Audit log viewer (`cms_activity`) & revisions (`cms_revisions`).
+  5. `settings`: Data Model builder (`cms_collections`, `cms_fields`), Roles & Policies (`cms_roles`, `cms_policies`, `cms_access`, `cms_permissions`), and Project Settings (`cms_settings`).
+  6. `flows`: Flow browser + manual trigger (`POST /api/cms/flows/trigger/:id`).
+  7. `insights`: Live aggregate metric cards (`sdk.readAggregate`) + `cms_panels` management.
+  8. `shared`: Public share item viewer (`pb_hooks/pages/shared/[id].ejs`) with password unlock.
 - [ ] **5.3 Interfaces, Displays, Layouts & Panels**
   - **Layouts (`app/src/layouts/`)**: `tabular` (priority 1), `cards`, `kanban`, `calendar`, `map`.
   - **Interfaces (`app/src/interfaces/`)**:

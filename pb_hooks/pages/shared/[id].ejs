@@ -1,0 +1,82 @@
+<script server>
+    const { CMS_COLLECTIONS } = require(`${__hooks}/lib/cms/constants.js`)
+    const { recordToObj } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    let shareInfo = null
+    let errorMsg = ''
+    try {
+        const rec = $app.findRecordById(CMS_COLLECTIONS.SHARES, params.id)
+        if (rec) {
+            const obj = recordToObj(rec)
+            shareInfo = {
+                id: obj.id,
+                name: obj.name || 'Shared Item',
+                collection: obj.collection,
+                protected: Boolean(obj.password),
+            }
+        } else {
+            errorMsg = 'Share link not found'
+        }
+    } catch (_) {
+        errorMsg = 'Share link not found'
+    }
+</script>
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title><%= shareInfo ? shareInfo.name : 'Shared Item' %> - PocketCMS</title>
+    <link rel="stylesheet" href="/app.css" />
+</head>
+<body class="min-h-screen bg-base-200 p-6 text-base-content">
+    <div id="shared-app" class="mx-auto max-w-2xl">
+        <div class="card bg-base-100 shadow-xl">
+            <div class="card-body">
+                <h1 class="card-title text-2xl"><%= shareInfo ? shareInfo.name : 'Shared Item' %></h1>
+                <% if (errorMsg) { %>
+                    <div class="alert alert-error"><%= errorMsg %></div>
+                <% } else { %>
+                    <div v-if="!item">
+                        <form @submit.prevent="unlock" class="space-y-3">
+                            <div v-if="err" class="alert alert-error text-sm">{{ err }}</div>
+                            <input v-if="info.protected" v-model="password" type="password" class="input input-bordered w-full" placeholder="Enter share password" required />
+                            <button type="submit" class="btn btn-primary btn-sm">View Shared Item</button>
+                        </form>
+                    </div>
+                    <pre v-else class="overflow-x-auto rounded bg-base-200 p-4 text-xs">{{ JSON.stringify(item, null, 2) }}</pre>
+                <% } %>
+            </div>
+        </div>
+    </div>
+    <script id="share-data" type="application/json"><%- JSON.stringify(shareInfo || {}) %></script>
+    <script src="/js/vue.global.prod.js"></script>
+    <script>
+        (function () {
+            const el = document.getElementById('share-data');
+            const info = el ? JSON.parse(el.textContent || '{}') : {};
+            if (!info.id || typeof Vue === 'undefined') return;
+            Vue.createApp({
+                setup() {
+                    const password = Vue.ref('');
+                    const item = Vue.ref(null);
+                    const err = Vue.ref('');
+                    async function unlock() {
+                        err.value = '';
+                        const res = await fetch('/api/cms/shares/unlock', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ share: info.id, password: password.value }),
+                        });
+                        const json = await res.json();
+                        if (!res.ok) err.value = (json.errors && json.errors[0]?.message) || 'Failed to unlock';
+                        else item.value = json.data;
+                    }
+                    if (!info.protected) unlock();
+                    return { info, password, item, err, unlock };
+                },
+            }).mount('#shared-app');
+        })();
+    </script>
+</body>
+</html>

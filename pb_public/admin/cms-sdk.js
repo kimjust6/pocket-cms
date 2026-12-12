@@ -15,7 +15,7 @@
     function saveAuth(auth) {
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(auth || { token: '', user: null }));
-        } catch (_) {}
+        } catch (_) { }
     }
 
     function createCmsClient(baseUrl) {
@@ -161,12 +161,48 @@
                 return `${base}/api/cms/utils/export/${encodeURIComponent(collection)}`;
             },
 
+            getAssetUrl(fileId, width, height) {
+                const params = new URLSearchParams();
+                if (width) params.set('width', String(width));
+                if (height) params.set('height', String(height));
+                const qs = params.toString();
+                return `${base}/api/cms/assets/${encodeURIComponent(fileId)}${qs ? '?' + qs : ''}`;
+            },
+
+            async uploadFile(file, meta) {
+                const form = new FormData();
+                form.append('file', file);
+                form.append('filename_download', file.name);
+                form.append('title', (meta && meta.title) || file.name);
+                form.append('type', file.type || 'application/octet-stream');
+                form.append('filesize', String(file.size || 0));
+                if (meta && meta.folder) form.append('folder', meta.folder);
+
+                const headers = {};
+                if (auth.token) headers.Authorization = `Bearer ${auth.token}`;
+                const res = await fetch(`${base}/api/collections/cms_files/records`, {
+                    method: 'POST',
+                    headers,
+                    body: form,
+                });
+                const json = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(json.message || `Upload failed (${res.status})`);
+                return json;
+            },
+
+            async readAggregate(collection, aggregate, groupBy) {
+                const params = new URLSearchParams();
+                if (aggregate) params.set('aggregate', JSON.stringify(aggregate));
+                if (groupBy && groupBy.length) params.set('groupBy', groupBy.join(','));
+                return (await request(`/api/cms/items/${encodeURIComponent(collection)}?${params.toString()}`)).data || [];
+            },
+
             /**
              * Subscribe to PocketBase SSE realtime updates for a collection.
              * Returns an unsubscribe function.
              */
             subscribe(collection, onEvent) {
-                if (typeof EventSource === 'undefined') return () => {};
+                if (typeof EventSource === 'undefined') return () => { };
                 const es = new EventSource(`${base}/api/realtime`);
                 let clientId = '';
 
@@ -180,13 +216,13 @@
                                 body: JSON.stringify({ clientId, subscriptions: [collection] }),
                             });
                         }
-                    } catch (_) {}
+                    } catch (_) { }
                 });
 
                 es.addEventListener(collection, (evt) => {
                     try {
                         onEvent(JSON.parse(evt.data));
-                    } catch (_) {}
+                    } catch (_) { }
                 });
 
                 return () => es.close();
