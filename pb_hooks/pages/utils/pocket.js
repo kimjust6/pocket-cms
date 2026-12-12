@@ -62,6 +62,14 @@ function getConfigValue(envVarName, adminSettingKey = '') {
     return ''
 }
 
+const collectionExists = (collection) => {
+    try {
+        return Boolean($app.findCollectionByNameOrId(collection))
+    } catch (_) {
+        return false
+    }
+}
+
 /**
  * Shared paginated query helper that enforces `isDeleted = false` and `page >= 1`.
  * @param {Object} opts
@@ -80,6 +88,15 @@ const getPaginatedRecords = ({
     const safePage = Math.max(1, parseInt(page, 10) || 1)
     const safePerPage = Math.max(1, parseInt(perPage, 10) || 6)
     const offset = (safePage - 1) * safePerPage
+
+    if (!collectionExists(collection)) {
+        return {
+            items: [],
+            totalItems: 0,
+            totalPages: 0,
+            page: safePage,
+        }
+    }
 
     const filter = ['isDeleted = false', ...filterClauses].join(' && ')
     const records = $app.findRecordsByFilter(
@@ -115,6 +132,7 @@ const getPaginatedRecords = ({
 
 const getPostById = (postTypeOrBool, id) => {
     const { collection } = getPostTypeConfig(postTypeOrBool)
+    if (!collectionExists(collection)) return null
     return $app.findFirstRecordByFilter(
         collection,
         "id = {:id} && isDeleted = false",
@@ -124,6 +142,7 @@ const getPostById = (postTypeOrBool, id) => {
 
 const getPostsByTitlePrefix = (postTypeOrBool, titlePrefix) => {
     const { collection, sort } = getPostTypeConfig(postTypeOrBool)
+    if (!collectionExists(collection)) return []
     return $app.findRecordsByFilter(
         collection,
         "title ~ {:titlePrefix} && isDeleted = false",
@@ -136,6 +155,7 @@ const getPostsByTitlePrefix = (postTypeOrBool, titlePrefix) => {
 
 const getAllPosts = (postTypeOrBool, sortOverride = '') => {
     const { collection, sort } = getPostTypeConfig(postTypeOrBool)
+    if (!collectionExists(collection)) return []
     return $app.findRecordsByFilter(
         collection,
         "isDeleted = false",
@@ -255,6 +275,7 @@ function getLatestBlogUpdateDate() {
  */
 function getSitemapPosts(isClimbing = false) {
     const cfg = getPostTypeConfig(isClimbing)
+    if (!collectionExists(cfg.collection)) return []
     const col = $app.findCollectionByNameOrId(cfg.collection)
     const collectionId = col?.id || cfg.tableName
     const modelShape = {
@@ -319,13 +340,23 @@ function getCombinedHomepagePosts(page = 1, perPage = 6, query = '') {
     const limit = safePage === 1 ? 7 : safePerPage
 
     if (!String(query || '').trim()) {
-        const unionSql = `
+        const hasBlog = collectionExists(POCKET_BLOGPOSTS)
+        const hasClimb = collectionExists(POCKET_CLIMBING_POSTS)
+        const parts = []
+        if (hasBlog) {
+            parts.push(`
             SELECT id, 'blog_posts' AS col, COALESCE(NULLIF(manualPublishDate, ''), created) AS sortDate
-            FROM blog_posts WHERE isDeleted = 0
-            UNION ALL
+            FROM blog_posts WHERE isDeleted = 0`)
+        }
+        if (hasClimb) {
+            parts.push(`
             SELECT id, 'climbing_posts' AS col, COALESCE(NULLIF(date, ''), created) AS sortDate
-            FROM climbing_posts WHERE isDeleted = 0
-        `
+            FROM climbing_posts WHERE isDeleted = 0`)
+        }
+        if (parts.length === 0) {
+            return { items: [], totalItems: 0, totalPages: 0, page: safePage }
+        }
+        const unionSql = parts.join('\n            UNION ALL\n')
         const countRows = arrayOf(new DynamicModel({ total: 0 }))
         $app.db().newQuery(`SELECT COUNT(*) AS total FROM (${unionSql})`).all(countRows)
         const totalItems = countRows[0]?.total || 0

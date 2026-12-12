@@ -167,6 +167,23 @@
                 })).data;
             },
 
+            async updateCollection(collection, payload) {
+                return (await request(`/api/cms/collections/${encodeURIComponent(collection)}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify(payload),
+                })).data;
+            },
+
+            async snapshotSchema() {
+                return (await request('/api/cms/schema/snapshot')).data;
+            },
+
+            async clearCache() {
+                return (await request('/api/cms/utils/cache/clear', {
+                    method: 'POST',
+                })).data;
+            },
+
             async readFields(collection) {
                 return (await request(`/api/cms/fields/${encodeURIComponent(collection)}`)).data || [];
             },
@@ -303,6 +320,10 @@
 
             getExportUrl(collection) {
                 return `${base}/api/cms/utils/export/${encodeURIComponent(collection)}`;
+            },
+
+            async exportItems(collection) {
+                return await request(`/api/cms/utils/export/${encodeURIComponent(collection)}`);
             },
 
             getAssetUrl(fileId, width, height) {

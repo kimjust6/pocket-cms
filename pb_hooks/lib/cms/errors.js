@@ -51,18 +51,7 @@ function formatErrorResponse(err) {
     };
 }
 
-/**
- * Send a formatted error response on a PocketBase request event.
- * @param {any} e
- * @param {any} err
- */
-function sendCmsError(e, err) {
-    const formatted = formatErrorResponse(err);
-    return e.json(formatted.status, formatted.body);
-}
-
 module.exports = {
     createCmsError,
     formatErrorResponse,
-    sendCmsError,
 };

@@ -40,12 +40,47 @@
             const selectedIds = ref([]);
             const presets = ref([]);
 
+            // Pagination, Sorting & Column Visibility
+            const currentPage = ref(1);
+            const pageSize = ref(25);
+            const totalCount = ref(0);
+            const filterCount = ref(0);
+            const sortField = ref('');
+            const visibleColumnsMap = ref({});
+            const showColumnPicker = ref(false);
+            let searchDebounceTimer = null;
+
+            // Toasts
+            const toasts = ref([]);
+            function notify(message, type) {
+                const id = Date.now() + Math.random();
+                toasts.value.push({ id, message, type: type || 'success' });
+                setTimeout(() => {
+                    toasts.value = toasts.value.filter((t) => t.id !== id);
+                }, 3500);
+            }
+
             // Modals
             const showItemModal = ref(false);
             const rawJsonMode = ref(false);
             const editingItem = ref(null);
             const itemForm = ref({});
             const itemJsonText = ref('{}');
+            const editorPreviewMap = ref({});
+
+            const showBatchEditModal = ref(false);
+            const batchEditField = ref('');
+            const batchEditValue = ref('');
+
+            const showShareModal = ref(false);
+            const sharePassword = ref('');
+            const shareCreatedUrl = ref('');
+
+            const showVersionCompareModal = ref(false);
+            const versionCompareData = ref(null);
+
+            const previewFileItem = ref(null);
+            const isDraggingFile = ref(false);
 
             const showImportModal = ref(false);
             const importText = ref('');
@@ -73,6 +108,15 @@
             const newCollectionName = ref('');
             const newFieldName = ref('');
             const newFieldType = ref('string');
+            const newFieldRequired = ref(false);
+            const newFieldNote = ref('');
+            const newFieldInterface = ref('');
+            const newFieldChoices = ref('');
+            const collectionMetaForm = ref({ icon: '', note: '', singleton: false, hidden: false, sort_field: '', archive_field: '' });
+            const collectionRelations = ref([]);
+            const newRelManyField = ref('');
+            const newRelOneCollection = ref('');
+            const serverInfoData = ref(null);
             const insightMetrics = ref([]);
             const dashboards = ref([]);
             const activeDashboardId = ref('');
@@ -108,14 +152,21 @@
             const editableFields = computed(() =>
                 fields.value.filter((f) => !SYSTEM_SKIP_FIELDS[f.field] && !f.meta?.readonly)
             );
+            const visibleFields = computed(() => {
+                const selected = visibleColumnsMap.value[activeCollection.value];
+                if (selected && selected.length > 0) {
+                    return fields.value.filter((f) => selected.includes(f.field));
+                }
+                const nonSys = fields.value.filter((f) => !SYSTEM_SKIP_FIELDS[f.field] && !f.meta?.hidden);
+                return (nonSys.length > 0 ? nonSys : fields.value).slice(0, 6);
+            });
+            const totalPages = computed(() => Math.max(1, Math.ceil((filterCount.value || items.value.length || 1) / pageSize.value)));
             const filteredItems = computed(() => {
-                const q = searchQuery.value.trim().toLowerCase();
                 let list = items.value;
                 if (activeModule.value === 'files' && activeFolderId.value) {
                     list = list.filter((item) => item.folder === activeFolderId.value);
                 }
-                if (!q) return list;
-                return list.filter((item) => JSON.stringify(item).toLowerCase().includes(q));
+                return list;
             });
 
             const mapItems = computed(() =>
@@ -209,21 +260,55 @@
                 }
             }
 
-            async function loadCollectionData(colName) {
+            function buildItemQuery() {
+                const q = {
+                    limit: pageSize.value,
+                    page: currentPage.value,
+                    meta: ['total_count', 'filter_count'],
+                };
+                if (sortField.value) q.sort = sortField.value;
+                if (searchQuery.value.trim()) q.search = searchQuery.value.trim();
+                return q;
+            }
+
+            async function loadCollectionData(colName, resetPage) {
+                if (activeCollection.value !== colName || resetPage) {
+                    currentPage.value = 1;
+                    selectedIds.value = [];
+                }
                 activeCollection.value = colName;
+                const colMeta = collections.value.find((c) => c.collection === colName)?.meta || {};
+                collectionMetaForm.value = {
+                    icon: colMeta.icon || '',
+                    note: colMeta.note || '',
+                    singleton: Boolean(colMeta.singleton),
+                    hidden: Boolean(colMeta.hidden),
+                    sort_field: colMeta.sort_field || '',
+                    archive_field: colMeta.archive_field || '',
+                };
                 loading.value = true;
                 errorMsg.value = '';
                 stopRealtime();
                 try {
+                    const query = buildItemQuery();
                     const [flds, res] = await Promise.all([
                         sdk.readFields(colName),
-                        sdk.readItems(colName, { limit: 100 }),
+                        sdk.readItems(colName, query),
                     ]);
                     fields.value = flds;
                     items.value = res.data || [];
+                    totalCount.value = res.meta?.total_count ?? items.value.length;
+                    filterCount.value = res.meta?.filter_count ?? items.value.length;
+                    if (activeModule.value === 'settings' && settingsTab.value === 'data-model') {
+                        loadCollectionRelations(colName);
+                    }
                     unsubscribeRealtime = sdk.subscribe(colName, () => {
-                        sdk.readItems(colName, { limit: 100 }).then((r) => {
-                            if (activeCollection.value === colName) items.value = r.data || [];
+                        sdk.readItems(colName, buildItemQuery()).then((r) => {
+                            if (activeCollection.value === colName) {
+                                items.value = r.data || [];
+                                totalCount.value = r.meta?.total_count ?? items.value.length;
+                                filterCount.value = r.meta?.filter_count ?? items.value.length;
+                            }
                         }).catch(() => { });
                     });
                 } catch (err) {
@@ -232,6 +317,61 @@
                 } finally {
                     loading.value = false;
                 }
+            }
+
+            async function loadCollectionRelations(colName) {
+                try {
+                    const res = await sdk.readItems('cms_relations', {
+                        filter: { many_collection: { _eq: colName } },
+                        limit: 50,
+                    });
+                    collectionRelations.value = res.data || [];
+                } catch (_) {
+                    collectionRelations.value = [];
+                }
+            }
+
+            function toggleSort(fieldName) {
+                if (sortField.value === fieldName) sortField.value = '-' + fieldName;
+                else if (sortField.value === '-' + fieldName) sortField.value = '';
+                else sortField.value = fieldName;
+                currentPage.value = 1;
+                if (activeCollection.value) loadCollectionData(activeCollection.value);
+            }
+
+            function onSearchInput() {
+                if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+                searchDebounceTimer = setTimeout(() => {
+                    currentPage.value = 1;
+                    if (activeCollection.value) loadCollectionData(activeCollection.value);
+                }, 300);
+            }
+
+            function goToPage(page) {
+                const target = Math.max(1, Math.min(totalPages.value, page));
+                if (target === currentPage.value) return;
+                currentPage.value = target;
+                if (activeCollection.value) loadCollectionData(activeCollection.value);
+            }
+
+            function changePageSize() {
+                currentPage.value = 1;
+                if (activeCollection.value) loadCollectionData(activeCollection.value);
+            }
+
+            function toggleColumnVisibility(fieldName) {
+                const col = activeCollection.value;
+                if (!col) return;
+                const current = visibleColumnsMap.value[col]
+                    ? visibleColumnsMap.value[col].slice()
+                    : visibleFields.value.map((f) => f.field);
+                const idx = current.indexOf(fieldName);
+                if (idx >= 0) {
+                    if (current.length > 1) current.splice(idx, 1);
+                } else {
+                    current.push(fieldName);
+                }
+                visibleColumnsMap.value = Object.assign({}, visibleColumnsMap.value, { [col]: current });
             }
 
             async function handleLogin() {
@@ -339,6 +479,19 @@
                     await sdk.createItem('cms_folders', { name: newFolderName.value.trim() });
                     newFolderName.value = '';
                     await loadFolders();
+                    notify('Folder created');
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function deleteFolder(folderId) {
+                if (!confirm('Delete this folder?')) return;
+                try {
+                    await sdk.deleteItem('cms_folders', folderId);
+                    if (activeFolderId.value === folderId) activeFolderId.value = '';
+                    await loadFolders();
+                    notify('Folder deleted');
                 } catch (err) {
                     errorMsg.value = err.message;
                 }
@@ -495,18 +648,47 @@
                 panelDataMap.value = pMap;
             }
 
-            async function handleFileUpload(evt) {
-                const file = evt.target && evt.target.files && evt.target.files[0];
-                if (!file) return;
+            async function uploadFilesList(fileList) {
+                if (!fileList || fileList.length === 0) return;
                 errorMsg.value = '';
                 loading.value = true;
                 try {
-                    await sdk.uploadFile(file, activeFolderId.value ? { folder: activeFolderId.value } : undefined);
+                    for (let i = 0; i < fileList.length; i++) {
+                        await sdk.uploadFile(fileList[i], activeFolderId.value ? { folder: activeFolderId.value } : undefined);
+                    }
                     await loadCollectionData('cms_files');
+                    notify(`Uploaded ${fileList.length} file(s)`);
                 } catch (err) {
                     errorMsg.value = err.message || 'Upload failed';
                 } finally {
                     loading.value = false;
+                }
+            }
+
+            async function handleFileUpload(evt) {
+                const files = evt.target && evt.target.files;
+                await uploadFilesList(files);
+                if (evt.target) evt.target.value = '';
+            }
+
+            async function handleFileDrop(evt) {
+                isDraggingFile.value = false;
+                const files = evt.dataTransfer && evt.dataTransfer.files;
+                await uploadFilesList(files);
+            }
+
+            async function inlineFileUpload(fieldName, evt) {
+                const file = evt.target && evt.target.files && evt.target.files[0];
+                if (!file) return;
+                try {
+                    const uploaded = await sdk.uploadFile(file);
+                    const fRes = await sdk.readItems('cms_files', { limit: 100 });
+                    fileOptions.value = fRes.data || [];
+                    if (uploaded && uploaded.id) itemForm.value[fieldName] = uploaded.id;
+                    notify('File uploaded and selected');
+                } catch (err) {
+                    errorMsg.value = err.message || 'Upload failed';
+                } finally {
                     evt.target.value = '';
                 }
             }
@@ -645,6 +827,25 @@
                     await sdk.promoteVersion(versionId);
                     showItemModal.value = false;
                     await loadCollectionData(activeCollection.value);
+                    notify('Version promoted to main');
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function saveToItemVersion(versionId) {
+                try {
+                    await sdk.saveVersion(versionId, Object.assign({}, itemForm.value));
+                    notify('Saved current form to version');
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function compareItemVersion(versionId) {
+                try {
+                    versionCompareData.value = await sdk.compareVersion(versionId);
+                    showVersionCompareModal.value = true;
                 } catch (err) {
                     errorMsg.value = err.message;
                 }
@@ -665,6 +866,74 @@
                     await sdk.deleteItems(activeCollection.value, selectedIds.value);
                     selectedIds.value = [];
                     await loadCollectionData(activeCollection.value);
+                    notify('Selected items deleted');
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            function openBatchEdit() {
+                if (selectedIds.value.length === 0) return;
+                batchEditField.value = editableFields.value[0] ? editableFields.value[0].field : '';
+                batchEditValue.value = '';
+                showBatchEditModal.value = true;
+            }
+
+            async function runBatchEdit() {
+                if (!batchEditField.value || selectedIds.value.length === 0) return;
+                try {
+                    let val = batchEditValue.value;
+                    const fMeta = editableFields.value.find((f) => f.field === batchEditField.value);
+                    if (fMeta && fMeta.type === 'bool') val = val === 'true' || val === true;
+                    else if (fMeta && (fMeta.type === 'number' || fMeta.type === 'integer')) val = Number(val);
+                    await sdk.updateItems(activeCollection.value, selectedIds.value, { [batchEditField.value]: val });
+                    showBatchEditModal.value = false;
+                    selectedIds.value = [];
+                    await loadCollectionData(activeCollection.value);
+                    notify('Batch update applied');
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function exportData(format) {
+                if (!activeCollection.value) return;
+                try {
+                    const rows = await sdk.exportItems(activeCollection.value);
+                    const list = Array.isArray(rows) ? rows : (rows && rows.data ? rows.data : []);
+                    let content = '';
+                    let mime = 'application/json';
+                    let ext = 'json';
+                    if (format === 'csv') {
+                        const headers = list.length > 0 ? Object.keys(list[0]) : fields.value.map((f) => f.field);
+                        const esc = (v) => {
+                            const s = v === null || v === undefined ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v));
+                            return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+                        };
+                        content = [headers.join(','), ...list.map((r) => headers.map((h) => esc(r[h])).join(','))].join('\n');
+                        mime = 'text/csv;charset=utf-8';
+                        ext = 'csv';
+                    } else {
+                        content = JSON.stringify(list, null, 2);
+                    }
+                    const blob = new Blob([content], { type: mime });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${activeCollection.value}.${ext}`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    notify(`Exported ${list.length} items as ${ext.toUpperCase()}`);
+                } catch (err) {
+                    errorMsg.value = err.message || 'Export failed';
+                }
+            }
+
+            async function deleteBookmark(id) {
+                try {
+                    await sdk.deleteItem('cms_presets', id);
+                    presets.value = presets.value.filter((p) => p.id !== id);
+                    notify('Bookmark removed');
                 } catch (err) {
                     errorMsg.value = err.message;
                 }
@@ -714,7 +983,7 @@
                 try {
                     await sdk.tfaEnable(tfaSecret.value, tfaOtpCode.value);
                     showTfaModal.value = false;
-                    alert('2FA enabled successfully!');
+                    notify('2FA enabled successfully!');
                 } catch (err) {
                     errorMsg.value = err.message;
                 }
@@ -724,7 +993,7 @@
                 try {
                     await sdk.tfaDisable(tfaOtpCode.value);
                     showTfaModal.value = false;
-                    alert('2FA disabled.');
+                    notify('2FA disabled.');
                 } catch (err) {
                     errorMsg.value = err.message;
                 }
@@ -772,22 +1041,57 @@
                 }
             }
 
-            async function shareCurrentItem() {
+            function openShareModal() {
                 if (!editingItem.value) return;
-                const password = prompt('Optional share password (leave blank for public):', '');
-                if (password === null) return;
+                sharePassword.value = '';
+                shareCreatedUrl.value = '';
+                showShareModal.value = true;
+            }
+
+            async function createShareLink() {
+                if (!editingItem.value) return;
                 try {
                     const created = await sdk.createItem('cms_shares', {
                         name: `${activeCollection.value}:${editingItem.value.id}`,
                         collection: activeCollection.value,
                         item: editingItem.value.id,
-                        password: password || '',
+                        password: sharePassword.value || '',
                     });
-                    const shareUrl = `${window.location.origin}/shared/${created.id}`;
-                    prompt('Share link created (copy URL):', shareUrl);
+                    shareCreatedUrl.value = `${window.location.origin}/shared/${created.id}`;
+                    notify('Share link created');
                 } catch (err) {
                     errorMsg.value = err.message || 'Failed to create share link';
                 }
+            }
+
+            async function copyText(text) {
+                try {
+                    await navigator.clipboard.writeText(text);
+                    notify('Copied to clipboard');
+                } catch (_) {
+                    notify('Copy failed — select and copy manually', 'warning');
+                }
+            }
+
+            function insertMarkdown(fieldName, before, after) {
+                const cur = String(itemForm.value[fieldName] || '');
+                itemForm.value[fieldName] = `${cur}${cur && !cur.endsWith('\n') ? '\n' : ''}${before}text${after || ''}`;
+            }
+
+            function renderSimpleMarkdown(text) {
+                const esc = String(text || '')
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;');
+                return esc
+                    .replace(/^### (.+)$/gm, '<h3 class="text-base font-bold">$1</h3>')
+                    .replace(/^## (.+)$/gm, '<h2 class="text-lg font-bold">$1</h2>')
+                    .replace(/^# (.+)$/gm, '<h1 class="text-xl font-bold">$1</h1>')
+                    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+                    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+                    .replace(/`([^`]+)`/g, '<code class="rounded bg-base-300 px-1 font-mono text-xs">$1</code>')
+                    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" class="link link-primary">$1</a>')
+                    .replace(/\n/g, '<br />');
             }
 
             async function deleteExistingField(fieldName) {
@@ -934,12 +1238,83 @@
             async function addNewField() {
                 if (!activeCollection.value || !newFieldName.value.trim()) return;
                 try {
+                    const meta = {
+                        required: Boolean(newFieldRequired.value),
+                        note: newFieldNote.value.trim() || undefined,
+                        interface: newFieldInterface.value || undefined,
+                    };
+                    if (newFieldChoices.value.trim()) {
+                        meta.options = {
+                            choices: newFieldChoices.value.split(',').map((s) => s.trim()).filter(Boolean).map((v) => ({ text: v, value: v })),
+                        };
+                        if (!meta.interface) meta.interface = 'select-dropdown';
+                    }
                     await sdk.createField(activeCollection.value, {
                         field: newFieldName.value.trim(),
                         type: newFieldType.value,
+                        meta,
                     });
                     newFieldName.value = '';
+                    newFieldRequired.value = false;
+                    newFieldNote.value = '';
+                    newFieldInterface.value = '';
+                    newFieldChoices.value = '';
                     await loadCollectionData(activeCollection.value);
+                    notify('Field added');
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function saveCollectionMeta() {
+                if (!activeCollection.value) return;
+                try {
+                    await sdk.updateCollection(activeCollection.value, { meta: Object.assign({}, collectionMetaForm.value) });
+                    await bootstrap();
+                    notify('Collection metadata updated');
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function createNewRelation() {
+                if (!activeCollection.value || !newRelManyField.value.trim() || !newRelOneCollection.value.trim()) return;
+                try {
+                    await sdk.createItem('cms_relations', {
+                        many_collection: activeCollection.value,
+                        many_field: newRelManyField.value.trim(),
+                        one_collection: newRelOneCollection.value.trim(),
+                    });
+                    newRelManyField.value = '';
+                    newRelOneCollection.value = '';
+                    await loadCollectionRelations(activeCollection.value);
+                    notify('Relation created');
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function deleteRelation(id) {
+                try {
+                    await sdk.deleteItem('cms_relations', id);
+                    await loadCollectionRelations(activeCollection.value);
+                    notify('Relation deleted');
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function downloadSchemaSnapshot() {
+                try {
+                    const snap = await sdk.snapshotSchema();
+                    const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'pocket-cms-schema-snapshot.json';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    notify('Schema snapshot downloaded');
                 } catch (err) {
                     errorMsg.value = err.message;
                 }
@@ -950,8 +1325,31 @@
                     settings.value = await sdk.updateSettings({
                         project_name: settings.value.project_name,
                         project_color: settings.value.project_color,
+                        project_url: settings.value.project_url,
+                        public_note: settings.value.public_note,
                         default_language: settings.value.default_language,
+                        default_appearance: settings.value.default_appearance,
+                        auth_login_attempts: Number(settings.value.auth_login_attempts || 25),
+                        custom_css: settings.value.custom_css || '',
                     });
+                    notify('Project settings saved');
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function loadServerInfo() {
+                try {
+                    serverInfoData.value = await sdk.serverInfo();
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function runClearCache() {
+                try {
+                    await sdk.clearCache();
+                    notify('Server cache cleared');
                 } catch (err) {
                     errorMsg.value = err.message;
                 }
@@ -960,7 +1358,7 @@
             async function runFlowNow(flowId) {
                 try {
                     await sdk.triggerFlow(flowId, { manual: true });
-                    alert('Flow triggered successfully');
+                    notify('Flow triggered successfully');
                 } catch (err) {
                     errorMsg.value = err.message;
                 }
@@ -1116,7 +1514,62 @@
                 saveItem,
                 removeItem,
                 duplicateItem,
-                shareCurrentItem,
+                openShareModal,
+                createShareLink,
+                copyText,
+                showShareModal,
+                sharePassword,
+                shareCreatedUrl,
+                toasts,
+                notify,
+                currentPage,
+                pageSize,
+                totalCount,
+                filterCount,
+                totalPages,
+                sortField,
+                visibleFields,
+                visibleColumnsMap,
+                showColumnPicker,
+                toggleSort,
+                onSearchInput,
+                goToPage,
+                changePageSize,
+                toggleColumnVisibility,
+                showBatchEditModal,
+                batchEditField,
+                batchEditValue,
+                openBatchEdit,
+                runBatchEdit,
+                exportData,
+                deleteBookmark,
+                deleteFolder,
+                handleFileDrop,
+                inlineFileUpload,
+                previewFileItem,
+                isDraggingFile,
+                editorPreviewMap,
+                insertMarkdown,
+                renderSimpleMarkdown,
+                saveToItemVersion,
+                compareItemVersion,
+                showVersionCompareModal,
+                versionCompareData,
+                newFieldRequired,
+                newFieldNote,
+                newFieldInterface,
+                newFieldChoices,
+                collectionMetaForm,
+                collectionRelations,
+                newRelManyField,
+                newRelOneCollection,
+                saveCollectionMeta,
+                createNewRelation,
+                deleteRelation,
+                downloadSchemaSnapshot,
+                serverInfoData,
+                loadServerInfo,
+                runClearCache,
                 deleteExistingField,
                 runImport,
                 createNewCollection,
@@ -1248,8 +1701,9 @@
                     <div v-if="presets.length > 0">
                         <h2 class="mb-2 mt-6 text-xs font-bold uppercase opacity-60">Bookmarks</h2>
                         <ul class="menu menu-sm p-0">
-                            <li v-for="p in presets" :key="p.id">
-                                <a @click="loadPreset(p)">🔖 {{ p.bookmark || p.collection }}</a>
+                            <li v-for="p in presets" :key="p.id" class="flex-row items-center justify-between">
+                                <a class="flex-1 truncate" @click="loadPreset(p)">🔖 {{ p.bookmark || p.collection }}</a>
+                                <button @click.stop="deleteBookmark(p.id)" class="btn btn-ghost btn-xs text-error px-1" title="Delete bookmark">×</button>
                             </li>
                         </ul>
                     </div>
@@ -1260,8 +1714,9 @@
                     <h2 class="mb-3 text-xs font-bold uppercase opacity-60">Folders</h2>
                     <ul class="menu menu-sm p-0">
                         <li><a :class="{ active: !activeFolderId }" @click="activeFolderId = ''">📁 All Files</a></li>
-                        <li v-for="fld in folders" :key="fld.id">
-                            <a :class="{ active: activeFolderId === fld.id }" @click="activeFolderId = fld.id">📂 {{ fld.name }}</a>
+                        <li v-for="fld in folders" :key="fld.id" class="flex-row items-center justify-between">
+                            <a class="flex-1 truncate" :class="{ active: activeFolderId === fld.id }" @click="activeFolderId = fld.id">📂 {{ fld.name }}</a>
+                            <button @click.stop="deleteFolder(fld.id)" class="btn btn-ghost btn-xs text-error px-1" title="Delete folder">×</button>
                         </li>
                     </ul>
                     <div class="join mt-4 w-full">
@@ -1277,7 +1732,7 @@
                             <h1 class="text-2xl font-bold capitalize">{{ activeModule }} <span v-if="activeCollection" class="text-base font-normal opacity-60">/ {{ activeCollection }}</span></h1>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
-                            <input v-if="activeModule !== 'settings'" v-model="searchQuery" class="input input-bordered input-sm w-48" placeholder="Filter items..." />
+                            <input v-if="activeModule !== 'settings'" v-model="searchQuery" @input="onSearchInput" class="input input-bordered input-sm w-48" placeholder="Search items..." />
                             <div v-if="activeModule !== 'settings' && activeModule !== 'insights'" class="join">
                                 <button @click="activeLayout = 'tabular'" :class="['btn btn-sm join-item', activeLayout === 'tabular' ? 'btn-active' : 'btn-outline']">Table</button>
                                 <button @click="activeLayout = 'cards'" :class="['btn btn-sm join-item', activeLayout === 'cards' ? 'btn-active' : 'btn-outline']">Cards</button>
@@ -1285,20 +1740,50 @@
                                 <button @click="activeLayout = 'calendar'" :class="['btn btn-sm join-item', activeLayout === 'calendar' ? 'btn-active' : 'btn-outline']">Calendar</button>
                                 <button @click="activeLayout = 'map'" :class="['btn btn-sm join-item', activeLayout === 'map' ? 'btn-active' : 'btn-outline']">Map</button>
                             </div>
+                            <div v-if="activeLayout === 'tabular' && activeModule !== 'settings' && activeModule !== 'insights' && fields.length > 0" class="relative">
+                                <button @click="showColumnPicker = !showColumnPicker" class="btn btn-outline btn-sm">Columns ({{ visibleFields.length }})</button>
+                                <div v-if="showColumnPicker" class="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-base-300 bg-base-100 p-3 shadow-xl">
+                                    <div class="mb-2 flex items-center justify-between text-xs font-bold uppercase opacity-60">
+                                        <span>Visible Columns</span>
+                                        <button @click="showColumnPicker = false" class="btn btn-ghost btn-xs">✕</button>
+                                    </div>
+                                    <div class="max-h-52 space-y-1 overflow-y-auto">
+                                        <label v-for="f in fields" :key="f.field" class="flex cursor-pointer items-center gap-2 text-xs">
+                                            <input type="checkbox" class="checkbox checkbox-xs" :checked="visibleFields.some((vf) => vf.field === f.field)" @change="toggleColumnVisibility(f.field)" />
+                                            <span class="truncate">{{ f.field }}</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
                             <label v-if="activeModule === 'files'" class="btn btn-secondary btn-sm cursor-pointer">
                                 Upload File
-                                <input type="file" class="hidden" @change="handleFileUpload" />
+                                <input type="file" multiple class="hidden" @change="handleFileUpload" />
                             </label>
                             <button v-if="activeModule === 'files'" @click="showUrlImportModal = true" class="btn btn-outline btn-sm">Import URL</button>
                             <button v-if="activeModule === 'users'" @click="showInviteModal = true" class="btn btn-secondary btn-sm">Invite User</button>
+                            <button v-if="selectedIds.length > 0 && activeModule !== 'settings'" @click="openBatchEdit" class="btn btn-warning btn-sm">
+                                Edit ({{ selectedIds.length }})
+                            </button>
                             <button v-if="selectedIds.length > 0 && activeModule !== 'settings'" @click="batchDeleteSelected" class="btn btn-error btn-sm">
                                 Delete ({{ selectedIds.length }})
                             </button>
                             <button v-if="activeCollection && activeModule !== 'settings'" @click="saveBookmark" class="btn btn-ghost btn-sm" title="Save Bookmark">🔖</button>
                             <button v-if="activeCollection && activeModule !== 'settings'" @click="showImportModal = true" class="btn btn-outline btn-sm">Import</button>
-                            <a v-if="activeCollection && activeModule !== 'settings'" :href="sdk.getExportUrl(activeCollection)" target="_blank" class="btn btn-outline btn-sm">Export JSON</a>
+                            <div v-if="activeCollection && activeModule !== 'settings'" class="join">
+                                <button @click="exportData('json')" class="btn btn-outline btn-sm join-item">Export JSON</button>
+                                <button @click="exportData('csv')" class="btn btn-outline btn-sm join-item">CSV</button>
+                            </div>
                             <button v-if="activeCollection && activeModule !== 'settings'" @click="openCreateItem" class="btn btn-primary btn-sm">+ Create Item</button>
                         </div>
+                    </div>
+
+                    <!-- Drag & Drop Upload Zone (Files Module) -->
+                    <div v-if="activeModule === 'files'"
+                        @dragover.prevent="isDraggingFile = true"
+                        @dragleave.prevent="isDraggingFile = false"
+                        @drop.prevent="handleFileDrop"
+                        :class="['mb-4 rounded-lg border-2 border-dashed p-4 text-center text-xs transition-colors', isDraggingFile ? 'border-primary bg-primary/10' : 'border-base-300 opacity-70']">
+                        Drag &amp; drop files here to upload to {{ activeFolderId ? 'selected folder' : 'All Files' }}
                     </div>
 
                     <div v-if="errorMsg" class="alert alert-error mb-4 text-sm">{{ errorMsg }}</div>
@@ -1433,40 +1918,113 @@
                             <a :class="['tab', { 'tab-active': settingsTab === 'data-model' }]" @click="settingsTab = 'data-model'">Data Model</a>
                             <a :class="['tab', { 'tab-active': settingsTab === 'rbac' }]" @click="settingsTab = 'rbac'; loadCollectionData('cms_policies')">Roles & Policies</a>
                             <a :class="['tab', { 'tab-active': settingsTab === 'project' }]" @click="settingsTab = 'project'">Project Settings</a>
+                            <a :class="['tab', { 'tab-active': settingsTab === 'system' }]" @click="settingsTab = 'system'; loadServerInfo()">System</a>
                         </div>
 
-                        <div v-if="settingsTab === 'data-model'" class="card max-w-2xl bg-base-100 shadow">
-                            <div class="card-body">
-                                <h2 class="card-title">Data Model</h2>
-                                <div class="join mb-4">
-                                    <input v-model="newCollectionName" class="input input-bordered join-item input-sm flex-1" placeholder="New collection name" />
-                                    <button @click="createNewCollection" class="btn btn-primary btn-sm join-item">Create</button>
-                                </div>
-                                <div v-if="activeCollection" class="divider">Add Field to {{ activeCollection }}</div>
-                                <div v-if="activeCollection" class="flex gap-2">
-                                    <input v-model="newFieldName" class="input input-bordered input-sm flex-1" placeholder="Field name" />
-                                    <select v-model="newFieldType" class="select select-bordered select-sm">
-                                        <option value="string">String</option>
-                                        <option value="text">Text</option>
-                                        <option value="rich-text">Rich Text</option>
-                                        <option value="integer">Number</option>
-                                        <option value="boolean">Boolean</option>
-                                        <option value="dateTime">DateTime</option>
-                                        <option value="json">JSON</option>
-                                    </select>
-                                    <button @click="addNewField" class="btn btn-secondary btn-sm">Add Field</button>
-                                </div>
-                                <div v-if="activeCollection && fields.length > 0" class="mt-4">
-                                    <div class="text-xs font-bold uppercase opacity-60 mb-2">Fields in {{ activeCollection }}</div>
-                                    <div class="flex flex-wrap gap-1.5">
-                                        <span v-for="f in fields" :key="f.field" class="badge badge-outline badge-sm gap-1">
-                                            {{ f.field }} <span class="opacity-60">({{ f.type }})</span>
-                                            <button v-if="f.field !== 'id' && f.field !== 'created' && f.field !== 'updated'" @click="deleteExistingField(f.field)" class="text-error hover:font-bold" title="Delete field">×</button>
-                                        </span>
+                        <div v-if="settingsTab === 'data-model'" class="grid gap-6 lg:grid-cols-2">
+                            <div class="card bg-base-100 shadow">
+                                <div class="card-body">
+                                    <div class="flex items-center justify-between">
+                                        <h2 class="card-title">Data Model</h2>
+                                        <button @click="downloadSchemaSnapshot" class="btn btn-outline btn-xs">Snapshot JSON</button>
+                                    </div>
+                                    <div class="join mb-2">
+                                        <input v-model="newCollectionName" class="input input-bordered join-item input-sm flex-1" placeholder="New collection name" />
+                                        <button @click="createNewCollection" class="btn btn-primary btn-sm join-item">Create</button>
+                                    </div>
+                                    <div v-if="activeCollection" class="divider">Add Field to {{ activeCollection }}</div>
+                                    <div v-if="activeCollection" class="space-y-2">
+                                        <div class="flex gap-2">
+                                            <input v-model="newFieldName" class="input input-bordered input-sm flex-1" placeholder="Field name" />
+                                            <select v-model="newFieldType" class="select select-bordered select-sm">
+                                                <option value="string">String</option>
+                                                <option value="text">Text</option>
+                                                <option value="rich-text">Rich Text</option>
+                                                <option value="integer">Number</option>
+                                                <option value="boolean">Boolean</option>
+                                                <option value="dateTime">DateTime</option>
+                                                <option value="json">JSON</option>
+                                            </select>
+                                            <button @click="addNewField" class="btn btn-secondary btn-sm">Add Field</button>
+                                        </div>
+                                        <div class="grid gap-2 sm:grid-cols-3">
+                                            <select v-model="newFieldInterface" class="select select-bordered select-xs">
+                                                <option value="">Default Interface</option>
+                                                <option value="select-dropdown">Select Dropdown</option>
+                                                <option value="select-radio">Radio Group</option>
+                                                <option value="select-color">Color Picker</option>
+                                                <option value="slider">Slider</option>
+                                                <option value="tags">Tags</option>
+                                                <option value="input-code">Code Editor</option>
+                                                <option value="input-hash">Password / Hash</option>
+                                                <option value="file">File</option>
+                                                <option value="file-image">Image</option>
+                                            </select>
+                                            <input v-model="newFieldNote" class="input input-bordered input-xs" placeholder="Field note / hint" />
+                                            <label class="flex cursor-pointer items-center gap-2 text-xs">
+                                                <input v-model="newFieldRequired" type="checkbox" class="checkbox checkbox-xs" />
+                                                <span>Required</span>
+                                            </label>
+                                        </div>
+                                        <input v-model="newFieldChoices" class="input input-bordered input-xs w-full" placeholder="Optional comma-separated choices (e.g. draft, published, archived)" />
+                                    </div>
+                                    <div v-if="activeCollection && fields.length > 0" class="mt-4">
+                                        <div class="text-xs font-bold uppercase opacity-60 mb-2">Fields in {{ activeCollection }}</div>
+                                        <div class="flex flex-wrap gap-1.5">
+                                            <span v-for="f in fields" :key="f.field" class="badge badge-outline badge-sm gap-1">
+                                                {{ f.field }} <span class="opacity-60">({{ f.type }})</span>
+                                                <button v-if="f.field !== 'id' && f.field !== 'created' && f.field !== 'updated'" @click="deleteExistingField(f.field)" class="text-error hover:font-bold" title="Delete field">×</button>
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <div v-if="activeCollection && !activeCollection.startsWith('cms_') && activeCollection !== 'users'" class="mt-4">
+                                        <button @click="deleteActiveCollection" class="btn btn-error btn-outline btn-xs">Delete Collection {{ activeCollection }}</button>
                                     </div>
                                 </div>
-                                <div v-if="activeCollection && !activeCollection.startsWith('cms_') && activeCollection !== 'users'" class="mt-4">
-                                    <button @click="deleteActiveCollection" class="btn btn-error btn-outline btn-xs">Delete Collection {{ activeCollection }}</button>
+                            </div>
+
+                            <div v-if="activeCollection" class="space-y-4">
+                                <div class="card bg-base-100 shadow">
+                                    <div class="card-body">
+                                        <h3 class="card-title text-base">Collection Settings ({{ activeCollection }})</h3>
+                                        <div class="grid gap-2 sm:grid-cols-2">
+                                            <input v-model="collectionMetaForm.icon" class="input input-bordered input-xs" placeholder="Icon (e.g. article)" />
+                                            <input v-model="collectionMetaForm.sort_field" class="input input-bordered input-xs" placeholder="Sort field (e.g. sort)" />
+                                            <input v-model="collectionMetaForm.archive_field" class="input input-bordered input-xs" placeholder="Archive field (e.g. status)" />
+                                            <input v-model="collectionMetaForm.note" class="input input-bordered input-xs" placeholder="Collection note" />
+                                        </div>
+                                        <div class="mt-2 flex gap-4 text-xs">
+                                            <label class="flex cursor-pointer items-center gap-2">
+                                                <input v-model="collectionMetaForm.singleton" type="checkbox" class="checkbox checkbox-xs" />
+                                                <span>Singleton</span>
+                                            </label>
+                                            <label class="flex cursor-pointer items-center gap-2">
+                                                <input v-model="collectionMetaForm.hidden" type="checkbox" class="checkbox checkbox-xs" />
+                                                <span>Hidden</span>
+                                            </label>
+                                        </div>
+                                        <div class="card-actions justify-end pt-2">
+                                            <button @click="saveCollectionMeta" class="btn btn-primary btn-xs">Save Metadata</button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="card bg-base-100 shadow">
+                                    <div class="card-body">
+                                        <h3 class="card-title text-base">Relations ({{ collectionRelations.length }})</h3>
+                                        <div class="space-y-1 text-xs">
+                                            <div v-for="rel in collectionRelations" :key="rel.id" class="flex items-center justify-between rounded bg-base-200 p-2">
+                                                <span class="font-mono">{{ rel.many_collection }}.{{ rel.many_field }} → {{ rel.one_collection }}</span>
+                                                <button @click="deleteRelation(rel.id)" class="btn btn-ghost btn-xs text-error">Remove</button>
+                                            </div>
+                                            <div v-if="collectionRelations.length === 0" class="opacity-60">No relations configured.</div>
+                                        </div>
+                                        <div class="mt-2 flex gap-2">
+                                            <input v-model="newRelManyField" class="input input-bordered input-xs flex-1" placeholder="Field (e.g. author)" />
+                                            <input v-model="newRelOneCollection" class="input input-bordered input-xs flex-1" placeholder="Target collection (e.g. users)" />
+                                            <button @click="createNewRelation" class="btn btn-secondary btn-xs">+ Relation</button>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -1485,14 +2043,14 @@
                                     <thead>
                                         <tr>
                                             <th>ID</th>
-                                            <th v-for="f in fields.slice(0, 5)" :key="f.field">{{ f.field }}</th>
+                                            <th v-for="f in visibleFields" :key="f.field">{{ f.field }}</th>
                                             <th class="text-right">Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         <tr v-for="item in items" :key="item.id">
                                             <td class="font-mono text-xs">{{ item.id }}</td>
-                                            <td v-for="f in fields.slice(0, 5)" :key="f.field" class="max-w-xs truncate">{{ item[f.field] }}</td>
+                                            <td v-for="f in visibleFields" :key="f.field" class="max-w-xs truncate">{{ item[f.field] }}</td>
                                             <td class="text-right">
                                                 <button @click="openEditItem(item)" class="btn btn-ghost btn-xs">Edit</button>
                                                 <button @click="removeItem(item.id)" class="btn btn-ghost btn-xs text-error">Delete</button>
@@ -1503,22 +2061,63 @@
                             </div>
                         </div>
 
-                        <div v-else class="card max-w-lg bg-base-100 shadow">
+                        <div v-else-if="settingsTab === 'project'" class="card max-w-xl bg-base-100 shadow">
                             <div class="card-body">
                                 <h2 class="card-title">Project Settings</h2>
-                                <label class="form-control">
-                                    <span class="label-text">Project Name</span>
-                                    <input v-model="settings.project_name" class="input input-bordered input-sm" />
+                                <div class="grid gap-3 sm:grid-cols-2">
+                                    <label class="form-control">
+                                        <span class="label-text text-xs">Project Name</span>
+                                        <input v-model="settings.project_name" class="input input-bordered input-sm" />
+                                    </label>
+                                    <label class="form-control">
+                                        <span class="label-text text-xs">Project Color</span>
+                                        <input v-model="settings.project_color" class="input input-bordered input-sm" />
+                                    </label>
+                                    <label class="form-control">
+                                        <span class="label-text text-xs">Project URL</span>
+                                        <input v-model="settings.project_url" class="input input-bordered input-sm" placeholder="https://example.com" />
+                                    </label>
+                                    <label class="form-control">
+                                        <span class="label-text text-xs">Default Language</span>
+                                        <input v-model="settings.default_language" class="input input-bordered input-sm" />
+                                    </label>
+                                    <label class="form-control">
+                                        <span class="label-text text-xs">Default Appearance</span>
+                                        <select v-model="settings.default_appearance" class="select select-bordered select-sm">
+                                            <option value="dark">Dark</option>
+                                            <option value="light">Light (Nord)</option>
+                                        </select>
+                                    </label>
+                                    <label class="form-control">
+                                        <span class="label-text text-xs">Max Login Attempts</span>
+                                        <input v-model.number="settings.auth_login_attempts" type="number" class="input input-bordered input-sm" />
+                                    </label>
+                                </div>
+                                <label class="form-control mt-2">
+                                    <span class="label-text text-xs">Public Note</span>
+                                    <input v-model="settings.public_note" class="input input-bordered input-sm" />
                                 </label>
                                 <label class="form-control mt-2">
-                                    <span class="label-text">Project Color</span>
-                                    <input v-model="settings.project_color" class="input input-bordered input-sm" />
-                                </label>
-                                <label class="form-control mt-2">
-                                    <span class="label-text">Default Language</span>
-                                    <input v-model="settings.default_language" class="input input-bordered input-sm" />
+                                    <span class="label-text text-xs">Custom CSS</span>
+                                    <textarea v-model="settings.custom_css" rows="3" class="textarea textarea-bordered textarea-xs font-mono"></textarea>
                                 </label>
                                 <button @click="saveProjectSettings" class="btn btn-primary btn-sm mt-4">Save Settings</button>
+                            </div>
+                        </div>
+
+                        <div v-else class="card max-w-xl bg-base-100 shadow">
+                            <div class="card-body space-y-4">
+                                <h2 class="card-title">System &amp; API Diagnostics</h2>
+                                <div v-if="serverInfoData" class="rounded bg-base-200 p-3 font-mono text-xs">
+                                    <div>Version: {{ serverInfoData.version }}</div>
+                                    <div>Project: {{ serverInfoData.project?.project_name }}</div>
+                                </div>
+                                <div class="flex flex-wrap gap-2">
+                                    <button @click="runClearCache" class="btn btn-warning btn-sm">Clear Server Cache</button>
+                                    <a href="/api/cms/server/specs/oas" target="_blank" class="btn btn-outline btn-sm">OpenAPI 3.0 Spec</a>
+                                    <a href="/api/cms/server/health" target="_blank" class="btn btn-outline btn-sm">Health Check</a>
+                                    <button @click="downloadSchemaSnapshot" class="btn btn-outline btn-sm">Download Schema Snapshot</button>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -1526,13 +2125,15 @@
                     <!-- Cards Layout -->
                     <div v-else-if="activeLayout === 'cards'" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                         <div v-for="item in filteredItems" :key="item.id" class="card bg-base-100 shadow">
-                            <figure v-if="activeCollection === 'cms_files' && item.type && item.type.startsWith('image/')" class="h-36 bg-base-300">
+                            <figure v-if="activeCollection === 'cms_files' && item.type && item.type.startsWith('image/')" @click="previewFileItem = item" class="h-36 cursor-pointer bg-base-300">
                                 <img :src="sdk.getAssetUrl(item.id, 400, 400)" :alt="item.title || item.filename_download" class="h-full w-full object-cover" />
                             </figure>
                             <div class="card-body p-4">
                                 <h3 class="card-title truncate text-sm">{{ item.title || item.name || item.filename_download || item.id }}</h3>
                                 <p class="truncate text-xs opacity-60">{{ item.status || item.type || item.collection || item.id }}</p>
                                 <div class="card-actions justify-end pt-2">
+                                    <button v-if="activeCollection === 'cms_files'" @click="previewFileItem = item" class="btn btn-ghost btn-xs">Preview</button>
+                                    <button v-if="activeCollection === 'cms_files'" @click="copyText(sdk.getAssetUrl(item.id))" class="btn btn-ghost btn-xs">Copy URL</button>
                                     <button @click="openEditItem(item)" class="btn btn-ghost btn-xs">Edit</button>
                                     <button @click="removeItem(item.id)" class="btn btn-ghost btn-xs text-error">Delete</button>
                                 </div>
@@ -1593,8 +2194,14 @@
                             <thead>
                                 <tr>
                                     <th class="w-8"><input type="checkbox" class="checkbox checkbox-xs" @change="toggleSelectAll" :checked="selectedIds.length > 0 && selectedIds.length === filteredItems.length" /></th>
-                                    <th>ID</th>
-                                    <th v-for="f in fields.slice(0, 5)" :key="f.field">{{ f.field }}</th>
+                                    <th class="cursor-pointer select-none" @click="toggleSort('id')">
+                                        ID <span v-if="sortField === 'id'">↑</span><span v-else-if="sortField === '-id'">↓</span>
+                                    </th>
+                                    <th v-for="f in visibleFields" :key="f.field" class="cursor-pointer select-none" @click="toggleSort(f.field)">
+                                        {{ f.field }}
+                                        <span v-if="sortField === f.field">↑</span>
+                                        <span v-else-if="sortField === '-' + f.field">↓</span>
+                                    </th>
                                     <th class="text-right">Actions</th>
                                 </tr>
                             </thead>
@@ -1602,7 +2209,7 @@
                                 <tr v-for="item in filteredItems" :key="item.id">
                                     <td><input type="checkbox" class="checkbox checkbox-xs" :value="item.id" v-model="selectedIds" /></td>
                                     <td class="font-mono text-xs">{{ item.id }}</td>
-                                    <td v-for="f in fields.slice(0, 5)" :key="f.field" class="max-w-xs truncate">
+                                    <td v-for="f in visibleFields" :key="f.field" class="max-w-xs truncate">
                                         <span v-if="f.meta?.interface === 'select-color' && item[f.field]" class="inline-block h-3 w-3 rounded-full align-middle mr-1" :style="{ backgroundColor: item[f.field] }"></span>
                                         {{ formatCellValue(item, f) }}
                                     </td>
@@ -1615,10 +2222,28 @@
                                     </td>
                                 </tr>
                                 <tr v-if="!loading && filteredItems.length === 0">
-                                    <td :colspan="fields.slice(0, 5).length + 3" class="py-8 text-center opacity-60">No items found</td>
+                                    <td :colspan="visibleFields.length + 3" class="py-8 text-center opacity-60">No items found</td>
                                 </tr>
                             </tbody>
                         </table>
+                    </div>
+
+                    <!-- Pagination Footer -->
+                    <div v-if="activeModule !== 'settings' && activeModule !== 'insights' && activeCollection" class="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs opacity-80">
+                        <div>
+                            Showing {{ filteredItems.length }} of {{ filterCount || totalCount }} items (Page {{ currentPage }} of {{ totalPages }})
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <select v-model.number="pageSize" @change="changePageSize" class="select select-bordered select-xs">
+                                <option :value="25">25 / page</option>
+                                <option :value="50">50 / page</option>
+                                <option :value="100">100 / page</option>
+                            </select>
+                            <div class="join">
+                                <button @click="goToPage(currentPage - 1)" :disabled="currentPage <= 1" class="btn btn-outline btn-xs join-item">Prev</button>
+                                <button @click="goToPage(currentPage + 1)" :disabled="currentPage >= totalPages" class="btn btn-outline btn-xs join-item">Next</button>
+                            </div>
+                        </div>
                     </div>
                 </main>
             </div>
@@ -1649,17 +2274,38 @@
                                     <option v-for="ch in f.meta.options.choices" :key="ch.value || ch" :value="ch.value || ch">{{ ch.text || ch.value || ch }}</option>
                                 </select>
                                 <div v-else-if="f.type === 'file' || f.meta?.interface === 'file' || f.meta?.interface === 'file-image'" class="space-y-2">
-                                    <select v-model="itemForm[f.field]" class="select select-bordered select-sm w-full">
-                                        <option value="">-- Select File --</option>
-                                        <option v-for="fo in fileOptions" :key="fo.id" :value="fo.id">{{ fo.title || fo.filename_download || fo.id }}</option>
-                                    </select>
+                                    <div class="flex gap-2">
+                                        <select v-model="itemForm[f.field]" class="select select-bordered select-sm flex-1">
+                                            <option value="">-- Select File --</option>
+                                            <option v-for="fo in fileOptions" :key="fo.id" :value="fo.id">{{ fo.title || fo.filename_download || fo.id }}</option>
+                                        </select>
+                                        <label class="btn btn-outline btn-sm cursor-pointer">
+                                            Upload
+                                            <input type="file" class="hidden" @change="inlineFileUpload(f.field, $event)" />
+                                        </label>
+                                    </div>
                                     <img v-if="itemForm[f.field] && fileOptions.some((x) => x.id === itemForm[f.field])" :src="sdk.getAssetUrl(itemForm[f.field], 200, 200)" class="h-20 w-20 rounded object-cover" />
                                 </div>
                                 <select v-else-if="(f.type === 'relation' || f.meta?.interface === 'select-dropdown-m2o') && relationOptionsMap[f.field]" v-model="itemForm[f.field]" class="select select-bordered select-sm w-full">
                                     <option value="">-- Select Related Item --</option>
                                     <option v-for="ro in relationOptionsMap[f.field]" :key="ro.id" :value="ro.id">{{ ro.title || ro.name || ro.email || ro.id }}</option>
                                 </select>
-                                <textarea v-else-if="f.type === 'editor' || f.type === 'json' || f.meta?.interface === 'input-code'" v-model="itemForm[f.field]" rows="3" class="textarea textarea-bordered textarea-sm w-full font-mono text-xs"></textarea>
+                                <div v-else-if="f.type === 'editor' || f.meta?.interface === 'input-rich-text-md'" class="space-y-1">
+                                    <div class="flex flex-wrap items-center gap-1 rounded-t border border-base-300 bg-base-200 p-1">
+                                        <button type="button" @click="insertMarkdown(f.field, '**', '**')" class="btn btn-ghost btn-xs font-bold">B</button>
+                                        <button type="button" @click="insertMarkdown(f.field, '*', '*')" class="btn btn-ghost btn-xs italic">I</button>
+                                        <button type="button" @click="insertMarkdown(f.field, '## ', '')" class="btn btn-ghost btn-xs">H2</button>
+                                        <button type="button" @click="insertMarkdown(f.field, '- ', '')" class="btn btn-ghost btn-xs">List</button>
+                                        <button type="button" @click="insertMarkdown(f.field, '\`', '\`')" class="btn btn-ghost btn-xs font-mono">Code</button>
+                                        <button type="button" @click="insertMarkdown(f.field, '[', '](https://)')" class="btn btn-ghost btn-xs">Link</button>
+                                        <button type="button" @click="editorPreviewMap[f.field] = !editorPreviewMap[f.field]" class="btn btn-outline btn-xs ml-auto">
+                                            {{ editorPreviewMap[f.field] ? 'Write' : 'Preview' }}
+                                        </button>
+                                    </div>
+                                    <div v-if="editorPreviewMap[f.field]" class="prose prose-sm max-w-none rounded-b border border-t-0 border-base-300 bg-base-100 p-3 text-sm" v-html="renderSimpleMarkdown(itemForm[f.field])"></div>
+                                    <textarea v-else v-model="itemForm[f.field]" rows="5" class="textarea textarea-bordered textarea-sm w-full rounded-t-none font-mono text-xs"></textarea>
+                                </div>
+                                <textarea v-else-if="f.type === 'json' || f.meta?.interface === 'input-code'" v-model="itemForm[f.field]" rows="3" class="textarea textarea-bordered textarea-sm w-full font-mono text-xs"></textarea>
                                 <input v-else-if="f.meta?.interface === 'select-color'" v-model="itemForm[f.field]" type="color" class="input input-bordered input-sm w-20 p-1" />
                                 <input v-else-if="f.meta?.interface === 'slider'" v-model.number="itemForm[f.field]" type="range" class="range range-sm" />
                                 <input v-else-if="f.meta?.interface === 'input-hash'" v-model="itemForm[f.field]" type="password" class="input input-bordered input-sm w-full" />
@@ -1683,9 +2329,13 @@
                                 </div>
                                 <h4 class="mb-1 mt-3 text-xs font-bold uppercase opacity-60">Versions ({{ itemVersions.length }})</h4>
                                 <div class="max-h-24 space-y-1 overflow-y-auto text-xs">
-                                    <div v-for="v in itemVersions" :key="v.id" class="flex items-center justify-between gap-2 rounded bg-base-200 p-1.5">
+                                    <div v-for="v in itemVersions" :key="v.id" class="flex items-center justify-between gap-1 rounded bg-base-200 p-1.5">
                                         <span class="truncate font-medium">{{ v.name || v.key }}</span>
-                                        <button @click="promoteItemVersion(v.id)" class="btn btn-ghost btn-xs text-primary">Promote</button>
+                                        <div class="flex shrink-0 gap-1">
+                                            <button @click="saveToItemVersion(v.id)" class="btn btn-ghost btn-xs" title="Save current form to version">Save</button>
+                                            <button @click="compareItemVersion(v.id)" class="btn btn-ghost btn-xs" title="Compare with main">Diff</button>
+                                            <button @click="promoteItemVersion(v.id)" class="btn btn-ghost btn-xs text-primary">Promote</button>
+                                        </div>
                                     </div>
                                 </div>
                                 <div class="join mt-2 w-full">
@@ -1707,7 +2357,7 @@
                     </div>
 
                     <div class="modal-action">
-                        <button v-if="editingItem" @click="shareCurrentItem" class="btn btn-outline btn-sm mr-auto">Share Link</button>
+                        <button v-if="editingItem" @click="openShareModal" class="btn btn-outline btn-sm mr-auto">Share Link</button>
                         <button v-if="editingItem" @click="duplicateItem(editingItem)" class="btn btn-outline btn-sm">Duplicate</button>
                         <button @click="showItemModal = false" class="btn btn-ghost btn-sm">Cancel</button>
                         <button @click="saveItem" class="btn btn-primary btn-sm">Save</button>
@@ -1826,6 +2476,106 @@
                     </div>
                 </div>
             </dialog>
+
+            <!-- Batch Edit Modal -->
+            <dialog :class="['modal', { 'modal-open': showBatchEditModal }]">
+                <div class="modal-box max-w-md">
+                    <h3 class="text-lg font-bold">Batch Edit ({{ selectedIds.length }} items)</h3>
+                    <div class="mt-3 space-y-3">
+                        <label class="form-control">
+                            <span class="label-text text-xs">Field to update</span>
+                            <select v-model="batchEditField" class="select select-bordered select-sm w-full">
+                                <option v-for="f in editableFields" :key="f.field" :value="f.field">{{ f.field }} ({{ f.type }})</option>
+                            </select>
+                        </label>
+                        <label class="form-control">
+                            <span class="label-text text-xs">New Value</span>
+                            <input v-model="batchEditValue" class="input input-bordered input-sm w-full" placeholder="Enter value..." />
+                        </label>
+                    </div>
+                    <div class="modal-action">
+                        <button @click="showBatchEditModal = false" class="btn btn-ghost btn-sm">Cancel</button>
+                        <button @click="runBatchEdit" class="btn btn-primary btn-sm">Apply to {{ selectedIds.length }} items</button>
+                    </div>
+                </div>
+            </dialog>
+
+            <!-- Share Link Modal -->
+            <dialog :class="['modal', { 'modal-open': showShareModal }]">
+                <div class="modal-box max-w-md">
+                    <h3 class="text-lg font-bold">Share Item</h3>
+                    <div v-if="!shareCreatedUrl" class="mt-3 space-y-3">
+                        <label class="form-control">
+                            <span class="label-text text-xs">Optional Password</span>
+                            <input v-model="sharePassword" type="password" class="input input-bordered input-sm w-full" placeholder="Leave blank for public" />
+                        </label>
+                        <div class="modal-action">
+                            <button @click="showShareModal = false" class="btn btn-ghost btn-sm">Cancel</button>
+                            <button @click="createShareLink" class="btn btn-primary btn-sm">Create Share Link</button>
+                        </div>
+                    </div>
+                    <div v-else class="mt-3 space-y-3">
+                        <div class="join w-full">
+                            <input :value="shareCreatedUrl" readonly class="input input-bordered input-sm join-item flex-1 font-mono text-xs" />
+                            <button @click="copyText(shareCreatedUrl)" class="btn btn-primary btn-sm join-item">Copy</button>
+                        </div>
+                        <div class="modal-action">
+                            <button @click="showShareModal = false" class="btn btn-sm">Done</button>
+                        </div>
+                    </div>
+                </div>
+            </dialog>
+
+            <!-- Version Compare Modal -->
+            <dialog :class="['modal', { 'modal-open': showVersionCompareModal }]">
+                <div class="modal-box max-w-2xl">
+                    <h3 class="text-lg font-bold">Version Comparison</h3>
+                    <div v-if="versionCompareData" class="mt-3 space-y-3 text-xs">
+                        <div v-if="versionCompareData.outdated" class="alert alert-warning py-2">Main item was updated after this version was created.</div>
+                        <div class="grid gap-3 md:grid-cols-2">
+                            <div>
+                                <div class="mb-1 font-bold uppercase opacity-60">Main</div>
+                                <pre class="max-h-64 overflow-auto rounded bg-base-200 p-2 font-mono">{{ JSON.stringify(versionCompareData.main, null, 2) }}</pre>
+                            </div>
+                            <div>
+                                <div class="mb-1 font-bold uppercase opacity-60">Version Delta</div>
+                                <pre class="max-h-64 overflow-auto rounded bg-base-200 p-2 font-mono">{{ JSON.stringify(versionCompareData.delta, null, 2) }}</pre>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-action">
+                        <button @click="showVersionCompareModal = false" class="btn btn-sm">Close</button>
+                    </div>
+                </div>
+            </dialog>
+
+            <!-- File Preview Modal -->
+            <dialog :class="['modal', { 'modal-open': Boolean(previewFileItem) }]">
+                <div v-if="previewFileItem" class="modal-box max-w-2xl">
+                    <h3 class="text-lg font-bold truncate">{{ previewFileItem.title || previewFileItem.filename_download || previewFileItem.id }}</h3>
+                    <div class="mt-3 flex flex-col items-center gap-3">
+                        <img v-if="previewFileItem.type && previewFileItem.type.startsWith('image/')" :src="sdk.getAssetUrl(previewFileItem.id)" class="max-h-80 rounded object-contain" />
+                        <video v-else-if="previewFileItem.type && previewFileItem.type.startsWith('video/')" :src="sdk.getAssetUrl(previewFileItem.id)" controls class="max-h-80 w-full rounded"></video>
+                        <audio v-else-if="previewFileItem.type && previewFileItem.type.startsWith('audio/')" :src="sdk.getAssetUrl(previewFileItem.id)" controls class="w-full"></audio>
+                        <div v-else class="rounded bg-base-200 p-4 text-xs font-mono w-full">
+                            <div>Type: {{ previewFileItem.type || 'unknown' }}</div>
+                            <div>Size: {{ previewFileItem.filesize || 0 }} bytes</div>
+                        </div>
+                    </div>
+                    <div class="modal-action">
+                        <button @click="copyText(sdk.getAssetUrl(previewFileItem.id))" class="btn btn-outline btn-sm mr-auto">Copy Asset URL</button>
+                        <a :href="sdk.getAssetUrl(previewFileItem.id)" target="_blank" download class="btn btn-outline btn-sm">Download</a>
+                        <button @click="previewFileItem = null" class="btn btn-sm">Close</button>
+                    </div>
+                </div>
+            </dialog>
+
+            <!-- Toast Notifications -->
+            <div class="toast toast-end toast-bottom z-50">
+                <div v-for="t in toasts" :key="t.id" :class="['alert py-2 text-sm shadow-lg', t.type === 'warning' ? 'alert-warning' : 'alert-success']">
+                    <span>{{ t.message }}</span>
+                </div>
+            </div>
         </div>
         `,
     };

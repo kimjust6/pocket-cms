@@ -84,6 +84,8 @@ Map Directus system tables (`directus/api/src/database/seeds/*.yaml` and `migrat
   - `cms_notifications` & `cms_comments`: user notifications and item comments/mentions.
   - `cms_translations`: key, language, value.
   - `cms_webhooks` (legacy/simple webhooks if needed alongside flows).
+- [x] **2.6 Legacy Collection Cleanup** (`pb_migrations/1796000002_remove_legacy_collections.js`)
+  - Removes old `pocket-blog` collections (`admin_settings`, `blog_posts`, `climbing_posts`, `climbing_logs`, `huggies`, `zendesk_organizations`, `zendesk_tickets`, `zendeskuser_discorduser`) and any matching `cms_collections` / `cms_fields` / `cms_relations` metadata.
 
 ---
 
@@ -184,6 +186,16 @@ Migrate the full Directus Admin Panel / Studio (`app/src/`) into a **Vue.js 3** 
   - **Panels & Notifications**: Live aggregate metric/chart/meter panels in `insights` and `cms_notifications` inbox modal in the shell.
 - [x] **5.4 Directives, Themes & Shell Controls (`pb_public/admin/admin.js`)**
   - Added `dark` / `nord` DaisyUI theme toggle and SSR-hydrated `default_appearance` / `project_name` from `pb_hooks/pages/admin/index.ejs`.
+- [x] **5.5 Standard CMS Admin UX & Parity Features (`pb_public/admin/admin.js`, `pb_public/admin/cms-sdk.js`)**
+  - **Server-Side Pagination, Sorting & Search**: Replaced hardcoded `limit: 100` with configurable page size (`25`/`50`/`100`), Previous/Next page controls, `meta=total_count,filter_count` totals, clickable column-header sorting (`sort=field` / `sort=-field`), and debounced server-side `?search=` querying.
+  - **Column / Field Visibility Picker**: Replaced hardcoded `fields.slice(0, 5)` table truncation with a per-collection column selector popover to toggle visible table columns.
+  - **Batch Edit**: Added a Batch Edit modal wired to `PATCH /api/cms/items/:collection` (`{ keys, data }`) alongside Batch Delete for updating multiple selected items at once.
+  - **Authenticated JSON & CSV Export**: Fixed Export to send the `Authorization: Bearer` header via `fetch` + Blob download and added both **Export JSON** and **Export CSV** options.
+  - **Rich Text / Markdown Toolbar & Preview**: Upgraded `editor` / `rich-text` fields from plain `<textarea>` to a formatting toolbar (Bold, Italic, Heading, Link, List, Code, Quote) with Write/Preview toggle.
+  - **Media Library Drag-and-Drop, Preview & Inline Upload**: Added drag-and-drop file upload zone, file preview modal (images, video, audio, PDF/metadata), Copy Asset URL & Download buttons, folder deletion, and inline file upload directly inside item `file`/`file-image` fields.
+  - **Content Versioning Compare & Save**: Wired `compareVersion` (`GET /api/cms/versions/:id/compare`) diff modal and `saveVersion` (`POST /api/cms/versions/:id/save`) into the Item Edit modal.
+  - **Data Model & System Settings Parity**: Added collection metadata editor (`PATCH /api/cms/collections/:collection`), field creation options (`required`, `note`, `interface`, `choices`), `cms_relations` viewer/creator, Schema Snapshot JSON download (`/api/cms/schema/snapshot`), expanded Project Settings (`project_url`, `public_note`, `default_appearance`, `auth_login_attempts`, `custom_css`), and System panel (Server Info, Cache Clear via `POST /api/cms/utils/cache/clear`, OpenAPI spec link).
+  - **Non-Blocking Toasts, Share Modal & Bookmark Management**: Replaced native `alert()`/`prompt()` with non-blocking toast notifications, a dedicated Share Link modal with copy-to-clipboard, and bookmark/preset deletion.
 
 ---
 

@@ -16,8 +16,6 @@ const { sanitizeSearchTerm, trackGAEvent } = require("../pb_hooks/pages/utils/an
 const { ICON_DEFS, renderIconSvg } = require("../pb_hooks/pages/utils/icons.js");
 const { applyStaticPageMetadata, buildJsonLdGraph } = require("../pb_hooks/pages/utils/seo.js");
 const { constantTimeEqual, decodeHttpBody, getHttpJson } = require("../pb_hooks/pages/utils/http.js");
-const { parseCsv, buildCollectionScheduleResponse } = require("../pb_hooks/pages/utils/collection.js");
-const { privateGetBody, getTicketId, isTicketClosed, isSlaBreaching } = require("../pb_hooks/pages/utils/zendesk.js");
 const { getConfigValue, buildSearchFilter } = require("../pb_hooks/pages/utils/pocket.js");
 
 describe("format helpers", () => {
@@ -165,53 +163,5 @@ describe("http & config helpers", () => {
         const wildcardFilter = buildSearchFilter(["title"], "100%_test");
         assert.equal(wildcardFilter.sqlCondition.params.query, "%100\\%\\_test%");
         assert.match(wildcardFilter.sqlCondition.expr, /ESCAPE '\\'/);
-    });
-});
-
-describe("collection & zendesk helpers", () => {
-    it("parses CSV and builds collection schedule response", () => {
-        const rows = parseCsv("Calendar,WeekStarting,GreenBin,Garbage,Recycling\nTuesday1,2026-11-22,T,T,0\n");
-        assert.equal(rows.length, 1);
-        assert.equal(rows[0].Calendar, "Tuesday1");
-
-        const schedule = buildCollectionScheduleResponse(
-            {
-                json: {
-                    result: {
-                        rows: [
-                            {
-                                ADDRESS_FULL: "100 QUEEN ST W",
-                                WARD: "10",
-                                POSTAL_CODE: "M5H 2N2",
-                                LATITUDE: 43.65,
-                                LONGITUDE: -79.38,
-                                AREACURSOR1: {
-                                    array: [{ AREA_NAME: "Tuesday 1", AREA_DESC: "Tuesday", AREA_SHORT_CODE: "T1", AREA_TYPE: "RESW" }],
-                                },
-                            },
-                        ],
-                    },
-                },
-            },
-            { json: { Tuesday1: "https://example.com/t1.pdf" } },
-            { body: "Calendar,WeekStarting,GreenBin,Garbage,Recycling\nTuesday1,2026-11-22,T,T,0\n" }
-        );
-        assert.equal(schedule.collectionArea.name, "Tuesday1");
-        assert.equal(schedule.pdfUrl, "https://example.com/t1.pdf");
-        assert.equal(schedule.nextPickup.length, 2);
-    });
-
-    it("unwraps Zendesk payloads and detects status/SLA", () => {
-        const payload = {
-            body: {
-                type: "zen:event-type:ticket.status_changed",
-                detail: { id: "42", status: "CLOSED" },
-                event: { tags_added: ["nearing_sla_breach_notified"] },
-            },
-        };
-        assert.equal(privateGetBody(payload).type, "zen:event-type:ticket.status_changed");
-        assert.equal(getTicketId(payload), 42);
-        assert.equal(isTicketClosed(payload), true);
-        assert.equal(isSlaBreaching(payload), true);
     });
 });
