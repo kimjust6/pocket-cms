@@ -1,0 +1,17 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { resolveUserAccess } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { snapshotSchema } = require(`${__hooks}/lib/cms/schema.js`)
+    const { getAuth, sendError } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        const access = resolveUserAccess(getAuth(request, typeof auth !== 'undefined' ? auth : null))
+        if (!access.adminAccess && !access.isSuperuser) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Admin access required', 403))
+        }
+        response.json(200, { data: snapshotSchema() })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

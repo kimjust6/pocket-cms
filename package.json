@@ -3,8 +3,8 @@
   "private": true,
   "version": "0.0.2",
   "scripts": {
-    "dev": "node scripts/build-js.mjs && concurrently \"tailwindcss -i ./pb_hooks/pages/app.tailwind.css -o ./pb_hooks/pages/app.css --minify --watch\" \"pocketbase serve --dir=pb_data --dev\"",
-    "start": "npm run build && pocketbase serve --dir=pb_data --dev",
+    "dev": "node scripts/build-js.mjs && concurrently \"tailwindcss -i ./pb_hooks/pages/app.tailwind.css -o ./pb_hooks/pages/app.css --minify --watch\" \"pocketbase serve --dir=pb_data --http=127.0.0.1:8090 --dev\"",
+    "start": "npm run build && pocketbase serve --dir=pb_data --http=127.0.0.1:8090 --dev",
     "wsl": "wsl bash -c \"set -a && source .env && set +a && npm run dev\"",
     "css": "tailwindcss -i ./pb_hooks/pages/app.tailwind.css -o ./pb_hooks/pages/app.css --minify --watch",
     "js": "node scripts/build-js.mjs",

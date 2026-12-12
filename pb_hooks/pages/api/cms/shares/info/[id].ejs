@@ -1,0 +1,23 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { recordToObj, sendError } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        const rec = $app.findRecordById(CMS_COLLECTIONS.SHARES, params.id)
+        if (!rec) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Share not found', 404))
+        const obj = recordToObj(rec)
+        response.json(200, {
+            data: {
+                id: obj.id,
+                collection: obj.collection,
+                item: obj.item,
+                protected: Boolean(obj.password),
+                date_start: obj.date_start,
+                date_end: obj.date_end,
+            },
+        })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

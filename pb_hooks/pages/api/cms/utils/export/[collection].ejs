@@ -1,0 +1,16 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { checkCollectionPermission, applyFieldAllowlist } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { getAuth, recordToObj, sendError } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        const colName = params.collection
+        const perm = checkCollectionPermission(getAuth(request, typeof auth !== 'undefined' ? auth : null), colName, 'read')
+        if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+        const recs = $app.findRecordsByFilter(colName, perm.filterExpr, '-created', 1000, 0) || []
+        response.json(200, recs.map((r) => applyFieldAllowlist(recordToObj(r), perm.fields)))
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

@@ -1,0 +1,20 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { resolveUserAccess } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { getAuth, recordToObj, sendError } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+    if (!authRecord) {
+        sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Authentication required', 401))
+    } else {
+        const access = resolveUserAccess(authRecord)
+        response.json(200, {
+            data: Object.assign({}, recordToObj(authRecord), {
+                admin_access: access.adminAccess,
+                app_access: access.appAccess,
+                policies: access.policyIds,
+            }),
+        })
+    }
+</script>

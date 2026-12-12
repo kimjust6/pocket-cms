@@ -167,3 +167,11 @@ cronAdd("purge_old_zendesk_tickets", "0 3 * * 0", () => {
         $app.logger().error("[CRON] Error pruning old zendesk_tickets records", "error", err);
     }
 });
+
+// Register PocketCMS PocketBase lifecycle hooks (API routes are served by PocketPages EJS in pb_hooks/pages/api/cms/)
+try {
+    const { registerCmsHooks } = require(`${__hooks}/lib/cms/router.js`);
+    registerCmsHooks();
+} catch (err) {
+    $app.logger().error("[CMS] Failed to register CMS lifecycle hooks", "error", err);
+}

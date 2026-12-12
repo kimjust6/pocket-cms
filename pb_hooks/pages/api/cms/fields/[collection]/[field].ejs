@@ -1,0 +1,24 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { resolveUserAccess } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { deleteField } = require(`${__hooks}/lib/cms/schema.js`)
+    const { getMethod, getAuth, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    const method = getMethod(request)
+    const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+    try {
+        const access = resolveUserAccess(authRecord)
+        if (!access.adminAccess && !access.isSuperuser) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Admin access required', 403))
+        }
+        if (method === 'DELETE') {
+            deleteField(params.collection, params.field)
+            response.json(200, { data: { deleted: params.field } })
+        } else {
+            methodNotAllowed(response)
+        }
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

@@ -1,0 +1,46 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { checkCollectionPermission, applyFieldAllowlist, validateRecordAgainstRule } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { getMethod, getAuth, getBody, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    const method = getMethod(request)
+    const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+    const colName = params.collection
+    const id = params.id
+
+    try {
+        if (method === 'GET') {
+            const perm = checkCollectionPermission(authRecord, colName, 'read')
+            if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+            const rec = $app.findRecordById(colName, id)
+            if (!rec) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Item not found', 404))
+            response.json(200, { data: applyFieldAllowlist(recordToObj(rec), perm.fields) })
+        } else if (method === 'PATCH') {
+            const perm = checkCollectionPermission(authRecord, colName, 'update')
+            if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+            const rec = $app.findRecordById(colName, id)
+            if (!rec) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Item not found', 404))
+            const body = getBody(request)
+            validateRecordAgainstRule(Object.assign({}, recordToObj(rec), body), perm.validation, perm.access)
+            const keys = Object.keys(body)
+            for (let i = 0; i < keys.length; i++) {
+                if (keys[i] === 'id') continue
+                rec.set(keys[i], body[keys[i]])
+            }
+            $app.save(rec)
+            response.json(200, { data: applyFieldAllowlist(recordToObj(rec), perm.fields) })
+        } else if (method === 'DELETE') {
+            const perm = checkCollectionPermission(authRecord, colName, 'delete')
+            if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+            const rec = $app.findRecordById(colName, id)
+            if (!rec) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Item not found', 404))
+            $app.delete(rec)
+            response.json(200, { data: { deleted: id } })
+        } else {
+            methodNotAllowed(response)
+        }
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

@@ -1,0 +1,13 @@
+<script server>
+    const { runFlow } = require(`${__hooks}/lib/cms/flows.js`)
+    const { getMethod, getAuth, getBody, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        const accountability = authRecord ? { user: authRecord.id } : null
+        response.json(200, { data: runFlow(params.id, getBody(request), accountability) })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

@@ -1,0 +1,26 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { resolveUserAccess } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { listFields, createField } = require(`${__hooks}/lib/cms/schema.js`)
+    const { getMethod, getAuth, getBody, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    const method = getMethod(request)
+    const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+    try {
+        if (method === 'GET') {
+            if (!authRecord) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Authentication required', 401))
+            response.json(200, { data: listFields(params.collection) })
+        } else if (method === 'POST') {
+            const access = resolveUserAccess(authRecord)
+            if (!access.adminAccess && !access.isSuperuser) {
+                return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Admin access required', 403))
+            }
+            response.json(200, { data: createField(params.collection, getBody(request)) })
+        } else {
+            methodNotAllowed(response)
+        }
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

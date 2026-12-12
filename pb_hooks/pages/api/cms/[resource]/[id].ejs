@@ -1,0 +1,70 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { checkCollectionPermission, applyFieldAllowlist } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { getMethod, getAuth, getBody, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    const RESOURCE_MAP = {
+        roles: CMS_COLLECTIONS.ROLES,
+        policies: CMS_COLLECTIONS.POLICIES,
+        access: CMS_COLLECTIONS.ACCESS,
+        permissions: CMS_COLLECTIONS.PERMISSIONS,
+        relations: CMS_COLLECTIONS.RELATIONS,
+        files: CMS_COLLECTIONS.FILES,
+        folders: CMS_COLLECTIONS.FOLDERS,
+        activity: CMS_COLLECTIONS.ACTIVITY,
+        revisions: CMS_COLLECTIONS.REVISIONS,
+        versions: CMS_COLLECTIONS.VERSIONS,
+        shares: CMS_COLLECTIONS.SHARES,
+        presets: CMS_COLLECTIONS.PRESETS,
+        dashboards: CMS_COLLECTIONS.DASHBOARDS,
+        panels: CMS_COLLECTIONS.PANELS,
+        flows: CMS_COLLECTIONS.FLOWS,
+        operations: CMS_COLLECTIONS.OPERATIONS,
+        notifications: CMS_COLLECTIONS.NOTIFICATIONS,
+        comments: CMS_COLLECTIONS.COMMENTS,
+        translations: CMS_COLLECTIONS.TRANSLATIONS,
+        users: CMS_COLLECTIONS.USERS,
+    }
+
+    const colName = RESOURCE_MAP[params.resource]
+    if (!colName) {
+        return sendError(response, createCmsError(CMS_ERROR_CODES.ROUTE_NOT_FOUND, `Unknown CMS resource: ${params.resource}`, 404))
+    }
+
+    const method = getMethod(request)
+    const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+    try {
+        if (method === 'GET') {
+            const perm = checkCollectionPermission(authRecord, colName, 'read')
+            if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+            const rec = $app.findRecordById(colName, params.id)
+            if (!rec) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Not found', 404))
+            response.json(200, { data: applyFieldAllowlist(recordToObj(rec), perm.fields) })
+        } else if (method === 'PATCH') {
+            const perm = checkCollectionPermission(authRecord, colName, 'update')
+            if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+            const rec = $app.findRecordById(colName, params.id)
+            if (!rec) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Not found', 404))
+            const body = getBody(request)
+            const keys = Object.keys(body)
+            for (let k = 0; k < keys.length; k++) {
+                if (keys[k] === 'id') continue
+                rec.set(keys[k], body[keys[k]])
+            }
+            $app.save(rec)
+            response.json(200, { data: recordToObj(rec) })
+        } else if (method === 'DELETE') {
+            const perm = checkCollectionPermission(authRecord, colName, 'delete')
+            if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+            const rec = $app.findRecordById(colName, params.id)
+            if (!rec) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Not found', 404))
+            $app.delete(rec)
+            response.json(200, { data: { deleted: params.id } })
+        } else {
+            methodNotAllowed(response)
+        }
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

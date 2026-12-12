@@ -1,0 +1,198 @@
+(function (global) {
+    'use strict';
+
+    const STORAGE_KEY = 'pocket_cms_auth';
+
+    function loadAuth() {
+        try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            return raw ? JSON.parse(raw) : { token: '', user: null };
+        } catch (_) {
+            return { token: '', user: null };
+        }
+    }
+
+    function saveAuth(auth) {
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(auth || { token: '', user: null }));
+        } catch (_) {}
+    }
+
+    function createCmsClient(baseUrl) {
+        const base = (baseUrl || '').replace(/\/+$/, '');
+        let auth = loadAuth();
+
+        async function request(path, options) {
+            const opts = Object.assign({ method: 'GET', headers: {} }, options || {});
+            const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers);
+            if (auth.token) {
+                headers.Authorization = `Bearer ${auth.token}`;
+            }
+
+            const res = await fetch(`${base}${path}`, Object.assign({}, opts, { headers }));
+            if (res.status === 204) return null;
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                const msg =
+                    (json.errors && json.errors[0] && json.errors[0].message) ||
+                    json.message ||
+                    `HTTP ${res.status}`;
+                throw new Error(msg);
+            }
+            return json;
+        }
+
+        return {
+            getAuth: () => auth,
+            isAuthenticated: () => Boolean(auth && auth.token),
+
+            async login(identity, password, asSuperuser) {
+                const endpoint = asSuperuser
+                    ? '/api/collections/_superusers/auth-with-password'
+                    : '/api/collections/users/auth-with-password';
+                const res = await request(endpoint, {
+                    method: 'POST',
+                    body: JSON.stringify({ identity, password }),
+                });
+                auth = { token: res.token, user: res.record };
+                saveAuth(auth);
+                return auth;
+            },
+
+            logout() {
+                auth = { token: '', user: null };
+                saveAuth(auth);
+            },
+
+            async me() {
+                return (await request('/api/cms/users/me')).data;
+            },
+
+            async serverInfo() {
+                return (await request('/api/cms/server/info')).data;
+            },
+
+            async readCollections() {
+                return (await request('/api/cms/collections')).data || [];
+            },
+
+            async createCollection(payload) {
+                return (await request('/api/cms/collections', {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                })).data;
+            },
+
+            async readFields(collection) {
+                return (await request(`/api/cms/fields/${encodeURIComponent(collection)}`)).data || [];
+            },
+
+            async createField(collection, payload) {
+                return (await request(`/api/cms/fields/${encodeURIComponent(collection)}`, {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                })).data;
+            },
+
+            async readItems(collection, query) {
+                const params = new URLSearchParams();
+                if (query) {
+                    if (query.limit) params.set('limit', String(query.limit));
+                    if (query.page) params.set('page', String(query.page));
+                    if (query.sort) params.set('sort', String(query.sort));
+                    if (query.filter) params.set('filter', JSON.stringify(query.filter));
+                }
+                const qs = params.toString();
+                return await request(`/api/cms/items/${encodeURIComponent(collection)}${qs ? '?' + qs : ''}`);
+            },
+
+            async createItem(collection, payload) {
+                return (await request(`/api/cms/items/${encodeURIComponent(collection)}`, {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                })).data;
+            },
+
+            async updateItem(collection, id, payload) {
+                return (await request(`/api/cms/items/${encodeURIComponent(collection)}/${encodeURIComponent(id)}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify(payload),
+                })).data;
+            },
+
+            async deleteItem(collection, id) {
+                return await request(`/api/cms/items/${encodeURIComponent(collection)}/${encodeURIComponent(id)}`, {
+                    method: 'DELETE',
+                });
+            },
+
+            async readSettings() {
+                return (await request('/api/cms/settings')).data || {};
+            },
+
+            async updateSettings(payload) {
+                return (await request('/api/cms/settings', {
+                    method: 'PATCH',
+                    body: JSON.stringify(payload),
+                })).data;
+            },
+
+            async triggerFlow(flowId, payload) {
+                return (await request(`/api/cms/flows/trigger/${encodeURIComponent(flowId)}`, {
+                    method: 'POST',
+                    body: JSON.stringify(payload || {}),
+                })).data;
+            },
+
+            async deleteCollection(collection) {
+                return await request(`/api/cms/collections/${encodeURIComponent(collection)}`, {
+                    method: 'DELETE',
+                });
+            },
+
+            async importItems(collection, payload) {
+                return (await request(`/api/cms/utils/import/${encodeURIComponent(collection)}`, {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                })).data;
+            },
+
+            getExportUrl(collection) {
+                return `${base}/api/cms/utils/export/${encodeURIComponent(collection)}`;
+            },
+
+            /**
+             * Subscribe to PocketBase SSE realtime updates for a collection.
+             * Returns an unsubscribe function.
+             */
+            subscribe(collection, onEvent) {
+                if (typeof EventSource === 'undefined') return () => {};
+                const es = new EventSource(`${base}/api/realtime`);
+                let clientId = '';
+
+                es.addEventListener('PB_CONNECT', async (evt) => {
+                    try {
+                        const data = JSON.parse(evt.data);
+                        clientId = data.clientId || '';
+                        if (clientId) {
+                            await request('/api/realtime', {
+                                method: 'POST',
+                                body: JSON.stringify({ clientId, subscriptions: [collection] }),
+                            });
+                        }
+                    } catch (_) {}
+                });
+
+                es.addEventListener(collection, (evt) => {
+                    try {
+                        onEvent(JSON.parse(evt.data));
+                    } catch (_) {}
+                });
+
+                return () => es.close();
+            },
+        };
+    }
+
+    global.PocketCmsSdk = { createCmsClient };
+})(window);

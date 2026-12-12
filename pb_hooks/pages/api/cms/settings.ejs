@@ -1,0 +1,36 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { resolveUserAccess } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { getMethod, getAuth, getBody, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    const method = getMethod(request)
+    try {
+        if (method === 'GET') {
+            const recs = $app.findAllRecords(CMS_COLLECTIONS.SETTINGS) || []
+            response.json(200, { data: recs.length > 0 ? recordToObj(recs[0]) : {} })
+        } else if (method === 'PATCH') {
+            const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+            const access = resolveUserAccess(authRecord)
+            if (!access.adminAccess && !access.isSuperuser) {
+                sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Admin access required', 403))
+            } else {
+                const body = getBody(request)
+                const recs = $app.findAllRecords(CMS_COLLECTIONS.SETTINGS) || []
+                const col = $app.findCollectionByNameOrId(CMS_COLLECTIONS.SETTINGS)
+                const rec = recs.length > 0 ? recs[0] : new Record(col)
+                const keys = Object.keys(body)
+                for (let i = 0; i < keys.length; i++) {
+                    if (keys[i] === 'id') continue
+                    rec.set(keys[i], body[keys[i]])
+                }
+                $app.save(rec)
+                response.json(200, { data: recordToObj(rec) })
+            }
+        } else {
+            methodNotAllowed(response)
+        }
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

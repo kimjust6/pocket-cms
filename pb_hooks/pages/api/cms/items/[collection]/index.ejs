@@ -1,0 +1,59 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { checkCollectionPermission, applyFieldAllowlist, validateRecordAgainstRule } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { runAggregateQuery } = require(`${__hooks}/lib/cms/aggregate.js`)
+    const { getMethod, getAuth, getBody, recordToObj, parseQueryOptions, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    const method = getMethod(request)
+    const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+    const colName = params.collection
+
+    try {
+        if (method === 'GET') {
+            const perm = checkCollectionPermission(authRecord, colName, 'read')
+            if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+
+            if (params.aggregate || params.groupBy) {
+                const aggObj = params.aggregate ? (typeof params.aggregate === 'string' ? JSON.parse(params.aggregate) : params.aggregate) : { count: '*' }
+                const groupFields = params.groupBy ? String(params.groupBy).split(',').map((s) => s.trim()).filter(Boolean) : []
+                return response.json(200, { data: runAggregateQuery(colName, aggObj, groupFields) })
+            }
+
+            const opts = parseQueryOptions(params, perm.filterExpr)
+            const recs = $app.findRecordsByFilter(colName, opts.filter, opts.sort, opts.limit, opts.offset) || []
+            const data = recs.map((r) => {
+                let obj = applyFieldAllowlist(recordToObj(r), perm.fields)
+                if (opts.fields) obj = applyFieldAllowlist(obj, opts.fields)
+                return obj
+            })
+            response.json(200, { data, meta: { filter_count: data.length } })
+        } else if (method === 'POST') {
+            const perm = checkCollectionPermission(authRecord, colName, 'create')
+            if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+            const col = $app.findCollectionByNameOrId(colName)
+            if (!col) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Collection not found', 404))
+
+            const body = getBody(request)
+            const items = Array.isArray(body) ? body : [body]
+            const created = []
+            for (let i = 0; i < items.length; i++) {
+                const payload = Object.assign({}, perm.presets || {}, items[i])
+                validateRecordAgainstRule(payload, perm.validation, perm.access)
+                const rec = new Record(col)
+                const keys = Object.keys(payload)
+                for (let j = 0; j < keys.length; j++) {
+                    if (keys[j] === 'id') continue
+                    rec.set(keys[j], payload[keys[j]])
+                }
+                $app.save(rec)
+                created.push(applyFieldAllowlist(recordToObj(rec), perm.fields))
+            }
+            response.json(200, { data: Array.isArray(body) ? created : created[0] })
+        } else {
+            methodNotAllowed(response)
+        }
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

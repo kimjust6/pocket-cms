@@ -1,0 +1,17 @@
+<script server>
+    const { CMS_COLLECTIONS } = require(`${__hooks}/lib/cms/constants.js`)
+    const { recordToObj } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    let project = { project_name: 'PocketCMS', project_color: '#6644FF' }
+    try {
+        const recs = $app.findAllRecords(CMS_COLLECTIONS.SETTINGS) || []
+        if (recs.length > 0) project = recordToObj(recs[0])
+    } catch (_) {}
+
+    response.json(200, {
+        data: {
+            project,
+            version: 'pocketbase-cms-1.0',
+        },
+    })
+</script>

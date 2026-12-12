@@ -1,0 +1,15 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { promoteVersion } = require(`${__hooks}/lib/cms/activity.js`)
+    const { getMethod, getAuth, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
+        if (!authRecord) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Authentication required', 401))
+        response.json(200, { data: recordToObj(promoteVersion(params.id)) })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

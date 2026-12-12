@@ -1,0 +1,42 @@
+<script server>
+    const { CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { checkCollectionPermission, validateRecordAgainstRule } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { parseCsvToObjects } = require(`${__hooks}/lib/cms/aggregate.js`)
+    const { getMethod, getAuth, getBody, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const colName = params.collection
+        const perm = checkCollectionPermission(getAuth(request, typeof auth !== 'undefined' ? auth : null), colName, 'create')
+        if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+        const col = $app.findCollectionByNameOrId(colName)
+        if (!col) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Collection not found', 404))
+
+        const body = getBody(request)
+        const rows = Array.isArray(body)
+            ? body
+            : typeof body.csv === 'string'
+              ? parseCsvToObjects(body.csv)
+              : Array.isArray(body.data)
+                ? body.data
+                : []
+
+        const imported = []
+        for (let i = 0; i < rows.length; i++) {
+            const payload = Object.assign({}, perm.presets || {}, rows[i])
+            validateRecordAgainstRule(payload, perm.validation, perm.access)
+            const rec = new Record(col)
+            const keys = Object.keys(payload)
+            for (let j = 0; j < keys.length; j++) {
+                if (keys[j] === 'id') continue
+                rec.set(keys[j], payload[keys[j]])
+            }
+            $app.save(rec)
+            imported.push(rec.id)
+        }
+        response.json(200, { data: { imported: imported.length, ids: imported } })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

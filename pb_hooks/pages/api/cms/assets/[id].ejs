@@ -1,0 +1,19 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { sendError } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        const rec = $app.findRecordById(CMS_COLLECTIONS.FILES, params.id)
+        if (!rec) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Asset not found', 404))
+        const filename = rec.get('file')
+        if (!filename) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Asset file missing', 404))
+
+        const w = parseInt(params.width || '0', 10) || 0
+        const h = parseInt(params.height || '0', 10) || 0
+        const thumb = w > 0 || h > 0 ? `?thumb=${w}x${h}` : ''
+        response.redirect(302, `/api/files/${CMS_COLLECTIONS.FILES}/${rec.id}/${encodeURIComponent(filename)}${thumb}`)
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

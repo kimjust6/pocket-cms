@@ -1,0 +1,426 @@
+(function () {
+    'use strict';
+
+    if (typeof Vue === 'undefined' || !window.PocketCmsSdk) return;
+
+    const { createApp, ref, computed, onMounted } = Vue;
+    const sdk = window.PocketCmsSdk.createCmsClient('');
+
+    const AdminApp = {
+        setup() {
+            const authenticated = ref(sdk.isAuthenticated());
+            const activeModule = ref('content');
+            const loading = ref(false);
+            const errorMsg = ref('');
+
+            // Login form
+            const loginEmail = ref('');
+            const loginPassword = ref('');
+            const loginAsSuperuser = ref(true);
+
+            // Data
+            const initialEl = document.getElementById('cms-initial-data');
+            const initialJson = initialEl ? JSON.parse(initialEl.textContent || '{}') : {};
+            const collections = ref([]);
+            const activeCollection = ref('');
+            const fields = ref([]);
+            const items = ref([]);
+            const settings = ref(initialJson.settings || {});
+
+            // Modals
+            const showItemModal = ref(false);
+            const editingItem = ref(null);
+            const itemJsonText = ref('{}');
+
+            const newCollectionName = ref('');
+            const newFieldName = ref('');
+            const newFieldType = ref('string');
+
+            const userCollections = computed(() =>
+                collections.value.filter((c) => !c.collection.startsWith('cms_') && !c.meta?.hidden)
+            );
+            const systemCollections = computed(() =>
+                collections.value.filter((c) => c.collection.startsWith('cms_'))
+            );
+
+            async function bootstrap() {
+                if (!authenticated.value) return;
+                loading.value = true;
+                errorMsg.value = '';
+                try {
+                    const [cols, cfg] = await Promise.all([sdk.readCollections(), sdk.readSettings()]);
+                    collections.value = cols;
+                    settings.value = cfg;
+                    if (!activeCollection.value && cols.length > 0) {
+                        const firstUser = cols.find((c) => !c.collection.startsWith('cms_'));
+                        activeCollection.value = (firstUser || cols[0]).collection;
+                    }
+                    if (activeCollection.value) {
+                        await loadCollectionData(activeCollection.value);
+                    }
+                } catch (err) {
+                    errorMsg.value = err.message || String(err);
+                    if (/401|Authentication/i.test(errorMsg.value)) {
+                        sdk.logout();
+                        authenticated.value = false;
+                    }
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            async function loadCollectionData(colName) {
+                activeCollection.value = colName;
+                loading.value = true;
+                errorMsg.value = '';
+                try {
+                    const [flds, res] = await Promise.all([
+                        sdk.readFields(colName),
+                        sdk.readItems(colName, { limit: 50 }),
+                    ]);
+                    fields.value = flds;
+                    items.value = res.data || [];
+                } catch (err) {
+                    errorMsg.value = err.message || String(err);
+                    items.value = [];
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            async function handleLogin() {
+                errorMsg.value = '';
+                loading.value = true;
+                try {
+                    await sdk.login(loginEmail.value, loginPassword.value, loginAsSuperuser.value);
+                    authenticated.value = true;
+                    await bootstrap();
+                } catch (err) {
+                    errorMsg.value = err.message || 'Login failed';
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            function handleLogout() {
+                sdk.logout();
+                authenticated.value = false;
+            }
+
+            function switchModule(mod) {
+                activeModule.value = mod;
+                if (mod === 'files') loadCollectionData('cms_files');
+                else if (mod === 'users') loadCollectionData('users');
+                else if (mod === 'activity') loadCollectionData('cms_activity');
+                else if (mod === 'flows') loadCollectionData('cms_flows');
+                else if (mod === 'insights') loadCollectionData('cms_dashboards');
+            }
+
+            async function deleteActiveCollection() {
+                if (!activeCollection.value) return;
+                if (!confirm(`Delete collection "${activeCollection.value}" and all its data?`)) return;
+                try {
+                    await sdk.deleteCollection(activeCollection.value);
+                    activeCollection.value = '';
+                    await bootstrap();
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            function openCreateItem() {
+                editingItem.value = null;
+                itemJsonText.value = '{\n  \n}';
+                showItemModal.value = true;
+            }
+
+            function openEditItem(item) {
+                editingItem.value = item;
+                const copy = Object.assign({}, item);
+                delete copy.id;
+                delete copy.created;
+                delete copy.updated;
+                itemJsonText.value = JSON.stringify(copy, null, 2);
+                showItemModal.value = true;
+            }
+
+            async function saveItem() {
+                errorMsg.value = '';
+                try {
+                    const payload = JSON.parse(itemJsonText.value);
+                    if (editingItem.value) {
+                        await sdk.updateItem(activeCollection.value, editingItem.value.id, payload);
+                    } else {
+                        await sdk.createItem(activeCollection.value, payload);
+                    }
+                    showItemModal.value = false;
+                    await loadCollectionData(activeCollection.value);
+                } catch (err) {
+                    errorMsg.value = err.message || 'Failed to save item';
+                }
+            }
+
+            async function removeItem(id) {
+                if (!confirm('Delete this item?')) return;
+                try {
+                    await sdk.deleteItem(activeCollection.value, id);
+                    await loadCollectionData(activeCollection.value);
+                } catch (err) {
+                    errorMsg.value = err.message || 'Failed to delete item';
+                }
+            }
+
+            async function createNewCollection() {
+                if (!newCollectionName.value.trim()) return;
+                try {
+                    await sdk.createCollection({ collection: newCollectionName.value.trim(), fields: [] });
+                    newCollectionName.value = '';
+                    await bootstrap();
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function addNewField() {
+                if (!activeCollection.value || !newFieldName.value.trim()) return;
+                try {
+                    await sdk.createField(activeCollection.value, {
+                        field: newFieldName.value.trim(),
+                        type: newFieldType.value,
+                    });
+                    newFieldName.value = '';
+                    await loadCollectionData(activeCollection.value);
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function saveProjectSettings() {
+                try {
+                    settings.value = await sdk.updateSettings({
+                        project_name: settings.value.project_name,
+                        project_color: settings.value.project_color,
+                        default_language: settings.value.default_language,
+                    });
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function runFlowNow(flowId) {
+                try {
+                    await sdk.triggerFlow(flowId, { manual: true });
+                    alert('Flow triggered successfully');
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            onMounted(bootstrap);
+
+            return {
+                authenticated,
+                activeModule,
+                loading,
+                errorMsg,
+                loginEmail,
+                loginPassword,
+                loginAsSuperuser,
+                collections,
+                userCollections,
+                systemCollections,
+                activeCollection,
+                fields,
+                items,
+                settings,
+                showItemModal,
+                editingItem,
+                itemJsonText,
+                newCollectionName,
+                newFieldName,
+                newFieldType,
+                handleLogin,
+                handleLogout,
+                switchModule,
+                loadCollectionData,
+                openCreateItem,
+                openEditItem,
+                saveItem,
+                removeItem,
+                createNewCollection,
+                deleteActiveCollection,
+                addNewField,
+                saveProjectSettings,
+                runFlowNow,
+                sdk,
+            };
+        },
+        template: `
+        <div class="min-h-screen bg-base-200 text-base-content">
+            <!-- Login Screen -->
+            <div v-if="!authenticated" class="flex min-h-screen items-center justify-center p-4">
+                <div class="card w-full max-w-md bg-base-100 shadow-xl">
+                    <form class="card-body" @submit.prevent="handleLogin">
+                        <h1 class="card-title text-2xl font-bold">PocketCMS Admin</h1>
+                        <p class="text-sm opacity-70">Sign in with your PocketBase account</p>
+                        <div v-if="errorMsg" class="alert alert-error text-sm">{{ errorMsg }}</div>
+                        <label class="form-control w-full">
+                            <span class="label-text mb-1">Email</span>
+                            <input v-model="loginEmail" type="email" required class="input input-bordered w-full" placeholder="admin@example.com" />
+                        </label>
+                        <label class="form-control w-full">
+                            <span class="label-text mb-1">Password</span>
+                            <input v-model="loginPassword" type="password" required class="input input-bordered w-full" />
+                        </label>
+                        <label class="label cursor-pointer justify-start gap-3">
+                            <input v-model="loginAsSuperuser" type="checkbox" class="checkbox checkbox-sm" />
+                            <span class="label-text">Sign in as PocketBase Superuser</span>
+                        </label>
+                        <button type="submit" class="btn btn-primary mt-2" :disabled="loading">
+                            {{ loading ? 'Signing in...' : 'Sign In' }}
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Admin Panel Shell -->
+            <div v-else class="flex min-h-screen">
+                <!-- Module Bar -->
+                <aside class="flex w-16 flex-col items-center justify-between bg-base-300 py-4">
+                    <div class="flex flex-col gap-2">
+                        <button v-for="m in ['content', 'files', 'users', 'activity', 'insights', 'flows', 'settings']" :key="m"
+                            @click="switchModule(m)"
+                            :class="['btn btn-sm btn-square capitalize', activeModule === m ? 'btn-primary' : 'btn-ghost']"
+                            :title="m">
+                            {{ m[0].toUpperCase() }}
+                        </button>
+                    </div>
+                    <button @click="handleLogout" class="btn btn-ghost btn-sm text-xs" title="Logout">Exit</button>
+                </aside>
+
+                <!-- Collection Sidebar -->
+                <aside v-if="activeModule === 'content' || activeModule === 'settings'" class="w-60 border-r border-base-300 bg-base-100 p-4">
+                    <h2 class="mb-3 text-xs font-bold uppercase opacity-60">Collections</h2>
+                    <ul class="menu menu-sm p-0">
+                        <li v-for="c in userCollections" :key="c.collection">
+                            <a :class="{ active: activeCollection === c.collection }" @click="loadCollectionData(c.collection)">
+                                {{ c.collection }}
+                            </a>
+                        </li>
+                    </ul>
+                    <h2 class="mb-2 mt-6 text-xs font-bold uppercase opacity-60">System</h2>
+                    <ul class="menu menu-sm p-0">
+                        <li v-for="c in systemCollections" :key="c.collection">
+                            <a :class="{ active: activeCollection === c.collection }" @click="loadCollectionData(c.collection)">
+                                {{ c.collection }}
+                            </a>
+                        </li>
+                    </ul>
+                </aside>
+
+                <!-- Main Workspace -->
+                <main class="flex-1 p-6">
+                    <div class="mb-6 flex items-center justify-between">
+                        <div>
+                            <h1 class="text-2xl font-bold capitalize">{{ activeModule }} <span v-if="activeCollection" class="text-base font-normal opacity-60">/ {{ activeCollection }}</span></h1>
+                        </div>
+                        <div class="flex gap-2">
+                            <a v-if="activeCollection && activeModule !== 'settings'" :href="sdk.getExportUrl(activeCollection)" target="_blank" class="btn btn-outline btn-sm">Export JSON</a>
+                            <button v-if="activeCollection && activeModule !== 'settings'" @click="openCreateItem" class="btn btn-primary btn-sm">+ Create Item</button>
+                        </div>
+                    </div>
+
+                    <div v-if="errorMsg" class="alert alert-error mb-4 text-sm">{{ errorMsg }}</div>
+
+                    <!-- Settings / Data Model -->
+                    <div v-if="activeModule === 'settings'" class="grid gap-6 md:grid-cols-2">
+                        <div class="card bg-base-100 shadow">
+                            <div class="card-body">
+                                <h2 class="card-title">Data Model</h2>
+                                <div class="join mb-4">
+                                    <input v-model="newCollectionName" class="input input-bordered join-item input-sm flex-1" placeholder="New collection name" />
+                                    <button @click="createNewCollection" class="btn btn-primary btn-sm join-item">Create</button>
+                                </div>
+                                <div v-if="activeCollection" class="divider">Add Field to {{ activeCollection }}</div>
+                                <div v-if="activeCollection" class="flex gap-2">
+                                    <input v-model="newFieldName" class="input input-bordered input-sm flex-1" placeholder="Field name" />
+                                    <select v-model="newFieldType" class="select select-bordered select-sm">
+                                        <option value="string">String</option>
+                                        <option value="text">Text</option>
+                                        <option value="rich-text">Rich Text</option>
+                                        <option value="integer">Number</option>
+                                        <option value="boolean">Boolean</option>
+                                        <option value="dateTime">DateTime</option>
+                                        <option value="json">JSON</option>
+                                    </select>
+                                    <button @click="addNewField" class="btn btn-secondary btn-sm">Add Field</button>
+                                </div>
+                                <div v-if="activeCollection && !activeCollection.startsWith('cms_') && activeCollection !== 'users'" class="mt-4">
+                                    <button @click="deleteActiveCollection" class="btn btn-error btn-outline btn-xs">Delete Collection {{ activeCollection }}</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="card bg-base-100 shadow">
+                            <div class="card-body">
+                                <h2 class="card-title">Project Settings</h2>
+                                <label class="form-control">
+                                    <span class="label-text">Project Name</span>
+                                    <input v-model="settings.project_name" class="input input-bordered input-sm" />
+                                </label>
+                                <label class="form-control mt-2">
+                                    <span class="label-text">Project Color</span>
+                                    <input v-model="settings.project_color" class="input input-bordered input-sm" />
+                                </label>
+                                <button @click="saveProjectSettings" class="btn btn-primary btn-sm mt-4">Save Settings</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Items Table -->
+                    <div v-else class="overflow-x-auto rounded-lg bg-base-100 shadow">
+                        <table class="table table-zebra table-sm">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th v-for="f in fields.slice(0, 5)" :key="f.field">{{ f.field }}</th>
+                                    <th class="text-right">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="item in items" :key="item.id">
+                                    <td class="font-mono text-xs">{{ item.id }}</td>
+                                    <td v-for="f in fields.slice(0, 5)" :key="f.field" class="max-w-xs truncate">
+                                        {{ item[f.field] }}
+                                    </td>
+                                    <td class="text-right">
+                                        <button v-if="activeCollection === 'cms_flows'" @click="runFlowNow(item.id)" class="btn btn-ghost btn-xs text-success">Run</button>
+                                        <button @click="openEditItem(item)" class="btn btn-ghost btn-xs">Edit</button>
+                                        <button @click="removeItem(item.id)" class="btn btn-ghost btn-xs text-error">Delete</button>
+                                    </td>
+                                </tr>
+                                <tr v-if="!loading && items.length === 0">
+                                    <td :colspan="fields.slice(0, 5).length + 2" class="py-8 text-center opacity-60">No items found</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </main>
+            </div>
+
+            <!-- Item Create/Edit Modal -->
+            <dialog :class="['modal', { 'modal-open': showItemModal }]">
+                <div class="modal-box max-w-2xl">
+                    <h3 class="text-lg font-bold">{{ editingItem ? 'Edit Item' : 'Create Item' }} ({{ activeCollection }})</h3>
+                    <textarea v-model="itemJsonText" rows="12" class="textarea textarea-bordered mt-4 w-full font-mono text-xs"></textarea>
+                    <div class="modal-action">
+                        <button @click="showItemModal = false" class="btn btn-ghost btn-sm">Cancel</button>
+                        <button @click="saveItem" class="btn btn-primary btn-sm">Save</button>
+                    </div>
+                </div>
+            </dialog>
+        </div>
+        `,
+    };
+
+    createApp(AdminApp).mount('#cms-admin-app');
+})();
