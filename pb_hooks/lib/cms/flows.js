@@ -212,8 +212,42 @@ function triggerFlowsForEvent(scope, collection, payload, accountability, deps) 
     return results;
 }
 
+/**
+ * Register cron jobs for all active `schedule` flows using PocketBase `cronAdd`.
+ */
+function registerScheduledFlows(app) {
+    const pb = app || $app;
+    if (typeof cronAdd !== 'function') return 0;
+
+    let flows = [];
+    try {
+        flows = pb.findRecordsByFilter(CMS_COLLECTIONS.FLOWS, "status = 'active' && trigger = 'schedule'", '', 100, 0) || [];
+    } catch (_) {
+        return 0;
+    }
+
+    let registered = 0;
+    for (let i = 0; i < flows.length; i++) {
+        const f = recordToObj(flows[i]);
+        const cronExpr = f.options && f.options.cron;
+        if (!cronExpr) continue;
+        cronAdd(`cms_flow_${f.id}`, String(cronExpr), () => {
+            try {
+                runFlow(f.id, { scheduled: true, timestamp: new Date().toISOString() }, null, { app: pb });
+            } catch (err) {
+                if (pb && typeof pb.logger === 'function') {
+                    pb.logger().error('[CMS Flow] Scheduled flow failed', 'flow', f.id, 'error', err);
+                }
+            }
+        });
+        registered += 1;
+    }
+    return registered;
+}
+
 module.exports = {
     executeOperation,
     runFlow,
     triggerFlowsForEvent,
+    registerScheduledFlows,
 };

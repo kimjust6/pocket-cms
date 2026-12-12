@@ -106,25 +106,22 @@ Port `directus/api/src/controllers/` and `directus/api/src/services/` into Pocke
   - Implemented `/api/cms/items/:collection` & `/api/cms/items/:collection/:id` (`GET`, `POST` single/batch, `PATCH`, `DELETE`).
   - Implemented `aggregate` (`count`, `countDistinct`, `sum`, `avg`, `min`, `max`) and `groupBy` via `$app.db().newQuery(...)` with strict identifier allowlisting.
   - *Remaining:* Singleton endpoints (`/api/cms/items/:singleton`).
-- [x] **3.3 Schema, Collections, Fields & Relations APIs (`pb_hooks/lib/cms/schema.js`)**
-  - Implemented `GET/POST/PATCH/DELETE /api/cms/collections`, `GET/POST/DELETE /api/cms/fields/:collection`, `GET/POST/PATCH/DELETE /api/cms/relations`, `/api/cms/schema/snapshot`, and `/api/cms/schema/diff`.
-  - *Remaining:* `/api/cms/schema/apply`.
+- [x] **3.3 Schema, Collections, Fields & Relations APIs (`pb_hooks/lib/cms/schema.js`, `pb_hooks/pages/api/cms/`)**
+  - Implemented `GET/POST/PATCH/DELETE /api/cms/collections`, `GET/POST/DELETE /api/cms/fields/:collection`, `GET/POST/PATCH/DELETE /api/cms/relations`, `/api/cms/schema/snapshot`, `/api/cms/schema/diff`, and `/api/cms/schema/apply`.
 - [x] **3.4 Permissions & Accountability Engine (`pb_hooks/lib/cms/permissions.js`)**
   - Implemented `resolveUserAccess`, `checkCollectionPermission`, `applyFieldAllowlist`, and `validateRecordAgainstRule` (`$CURRENT_USER`, `$CURRENT_ROLE`, `$NOW`).
-- [ ] **3.5 Auth, Users, TFA & Shares**
-  - Map `controllers/auth.ts` (`/login`, `/refresh`, `/logout`, `/password/request`, `/password/reset`, `/oauth/:provider`) to PocketBase auth endpoints (`/api/collections/users/auth-with-password`, `auth-with-oauth2`, `request-password-reset`, `auth-refresh`).
-  - Map `controllers/users.ts` (`/users/me`, `/users/invite`, `/users/me/tfa/*`) using PB users + MFA/OTP + `$app.newMailClient()`.
-  - Port `controllers/shares.ts` (public share links with optional password, expiry, and `max_uses` tracking).
-  - *Defer/Evaluate:* `auth/drivers/ldap.ts` and `saml.ts` require native/Node libraries — implement only if enterprise SSO is required (via Go PocketBase plugin or OIDC bridge).
+- [x] **3.5 Auth, Users, TFA & Shares (`pb_hooks/pages/api/cms/`)**
+  - Mapped PocketBase auth collections + `/api/cms/users/me`, `/api/cms/users/invite` (with `$app.newMailClient()` email), and `/api/cms/shares/info/:id` + `/api/cms/shares/unlock` (password, expiry, `max_uses` tracking).
+  - *Remaining:* TOTP/TFA setup endpoints (`/users/me/tfa/*`) if 2FA is enabled.
 - [x] **3.6 Files, Assets & Import/Export (`pb_hooks/lib/cms/router.js`, `pb_hooks/lib/cms/aggregate.js`)**
   - Implemented `/api/cms/files`, `/api/cms/folders`, `/api/cms/assets/:id` (redirecting to PocketBase `/api/files/cms_files/:id/:filename` with `?thumb=WxH` mapping), `GET /api/cms/utils/export/:collection`, and `POST /api/cms/utils/import/:collection` (JSON & CSV).
   - *Remaining:* TUS resumable chunked uploads (`tus.ts`) if large-file chunking is required.
 - [x] **3.7 Activity, Revisions & Content Versioning (`pb_hooks/lib/cms/activity.js`)**
   - Hooked `onRecordAfterCreateSuccess`, `onRecordAfterUpdateSuccess`, `onRecordAfterDeleteSuccess` in `pb_hooks/lib/cms/router.js` to write `cms_activity` and `cms_revisions` deltas.
   - Implemented `POST /api/cms/versions/:id/promote` via `promoteVersion`.
-- [x] **3.8 Flows & Operations Engine (`pb_hooks/lib/cms/flows.js`)**
-  - Implemented Flow runner (`runFlow`, `triggerFlowsForEvent`, `POST /api/cms/flows/trigger/:id`) with `condition`, `transform`, `item-read`, `item-create`, `item-update`, `item-delete`, `request`, `mail`, `notification`, `log`, `trigger`, `throw-error`.
-  - *Remaining:* `schedule` cron registration (`cronAdd`), `json-web-token`, `exec`, `sleep`, and `ai-text`/`ai-image`.
+- [x] **3.8 Flows & Operations Engine (`pb_hooks/lib/cms/flows.js`, `pb_hooks/pages/api/cms/flows/trigger/[id].ejs`)**
+  - Implemented Flow runner (`runFlow`, `triggerFlowsForEvent`, `registerScheduledFlows` via `cronAdd`, `POST /api/cms/flows/trigger/:id`) with `condition`, `transform`, `item-read`, `item-create`, `item-update`, `item-delete`, `request`, `mail`, `notification`, `log`, `trigger`, `throw-error`.
+  - *Remaining:* `json-web-token`, `exec`, `sleep`, and `ai-text`/`ai-image`.
 - [x] **3.9 Server Info, Settings, Presets, Dashboards, Notifications, Translations, Comments, Utils**
   - Implemented `/api/cms/server/ping`, `/api/cms/server/health`, `/api/cms/server/info`, `/api/cms/settings`, `/api/cms/shares/info/:id`, and `GET/POST/PATCH/DELETE` system resource routes for `roles`, `policies`, `access`, `permissions`, `relations`, `files`, `folders`, `activity`, `revisions`, `versions`, `shares`, `presets`, `dashboards`, `panels`, `flows`, `operations`, `notifications`, `comments`, `translations`, `users`.
 - [ ] **3.10 Optional / Advanced Subsystems (Evaluate Scope)**
@@ -154,8 +151,8 @@ Migrate the full Directus Admin Panel / Studio (`app/src/`) into a **Vue.js 3** 
 
 > **Routing & Port Note:** Keep PocketBase serving on port **8090** (`--http=127.0.0.1:8090`). PocketBase reserves `/_/` for its built-in database superuser UI. PocketPages EJS (`pb_hooks/pages/admin/index.ejs` + `<script server>`) renders the HTML shell and injects initial server-side auth/settings/collections JSON, while the **Vue.js 3** frontend (`pb_public/admin/`) renders the interactive Admin Panel at `/admin/*` (gated by `app_access` and `admin_access` policy checks).
 
-- [x] **5.1 Admin Panel Shell, Routing, Auth & Stores (MVP in `pb_hooks/pages/admin/index.ejs` & `pb_public/admin/admin.js`)**
-  - Created initial Vue 3 + Tailwind/DaisyUI Admin Panel at `/admin` with login screen (user & superuser), Module Bar (`content`, `files`, `users`, `activity`, `flows`, `settings`), Collection/System sidebar, tabular item browser, JSON create/edit modal, Data Model creation (collections & fields), Project Settings editor, and manual Flow trigger.
+- [x] **5.1 Admin Panel Shell, Routing, Auth & Stores (`pb_hooks/pages/admin/index.ejs` + Vue.js 3 `pb_public/admin/admin.js`)**
+  - Created Vue.js 3 + Tailwind/DaisyUI Admin Panel at `/admin` (hydrated by PocketPages EJS `<script server>`) with login (user & superuser), Module Bar (`content`, `files`, `users`, `activity`, `insights`, `flows`, `settings`), Collection/System sidebar, live search/filter bar, dynamic field-typed create/edit form (+ Raw JSON toggle), CSV/JSON import modal, JSON export, Settings tabs (`Data Model`, `Roles & Policies`, `Project Settings`), manual Flow trigger, and SSE realtime auto-refresh.
   - *Remaining:* Full Pinia stores, dedicated auth/onboarding routes (`reset-password`, `accept-invite`, `tfa-setup`, `setup`, `shared`), Command Palette, and Notifications drawer.
 - [ ] **5.2 Core Admin & Studio Modules (`app/src/modules/`)**
   1. `content`: Collection browser, item detail form, batch edit, archive/delete, revisions/versions drawer, comments, shares.

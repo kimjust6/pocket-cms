@@ -4,7 +4,7 @@ const { compileDirectusFilterToPb } = require('./filter.js');
 const { checkCollectionPermission, applyFieldAllowlist, validateRecordAgainstRule, resolveUserAccess } = require('./permissions.js');
 const { listCollections, createCollection, updateCollection, deleteCollection, listFields, createField, deleteField, snapshotSchema, diffSchema } = require('./schema.js');
 const { computeDelta, logActivityAndRevision, promoteVersion } = require('./activity.js');
-const { runFlow, triggerFlowsForEvent } = require('./flows.js');
+const { runFlow, triggerFlowsForEvent, registerScheduledFlows } = require('./flows.js');
 const { runAggregateQuery, parseCsvToObjects } = require('./aggregate.js');
 
 function recordToObj(rec) {
@@ -587,6 +587,8 @@ function registerCmsRoutes() {
 }
 
 function registerCmsHooks() {
+    registerScheduledFlows();
+
     onRecordAfterCreateSuccess((e) => {
         try {
             const colName = e.record.collection().name;

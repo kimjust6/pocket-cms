@@ -1,0 +1,38 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { getMethod, getBody, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const body = getBody(request)
+        const shareId = body && body.share ? String(body.share) : ''
+        const shareRec = $app.findRecordById(CMS_COLLECTIONS.SHARES, shareId)
+        if (!shareRec) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Share not found', 404))
+
+        const share = recordToObj(shareRec)
+        const now = Date.now()
+        if (share.date_start && new Date(share.date_start).getTime() > now) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Share is not active yet', 403))
+        }
+        if (share.date_end && new Date(share.date_end).getTime() < now) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Share has expired', 403))
+        }
+        if (share.max_uses && Number(share.times_used || 0) >= Number(share.max_uses)) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Share max uses exceeded', 403))
+        }
+        if (share.password && share.password !== String(body.password || '')) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_CREDENTIALS, 'Invalid share password', 403))
+        }
+
+        shareRec.set('times_used', Number(share.times_used || 0) + 1)
+        $app.save(shareRec)
+
+        const item = $app.findRecordById(share.collection, share.item)
+        if (!item) return sendError(response, createCmsError(CMS_ERROR_CODES.NOT_FOUND, 'Shared item not found', 404))
+
+        response.json(200, { data: recordToObj(item) })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

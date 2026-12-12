@@ -3,13 +3,16 @@
 
     if (typeof Vue === 'undefined' || !window.PocketCmsSdk) return;
 
-    const { createApp, ref, computed, onMounted } = Vue;
+    const { createApp, ref, computed, onMounted, onBeforeUnmount } = Vue;
     const sdk = window.PocketCmsSdk.createCmsClient('');
+
+    const SYSTEM_SKIP_FIELDS = { id: true, created: true, updated: true };
 
     const AdminApp = {
         setup() {
             const authenticated = ref(sdk.isAuthenticated());
             const activeModule = ref('content');
+            const settingsTab = ref('data-model');
             const loading = ref(false);
             const errorMsg = ref('');
 
@@ -26,15 +29,23 @@
             const fields = ref([]);
             const items = ref([]);
             const settings = ref(initialJson.settings || {});
+            const searchQuery = ref('');
 
             // Modals
             const showItemModal = ref(false);
+            const rawJsonMode = ref(false);
             const editingItem = ref(null);
+            const itemForm = ref({});
             const itemJsonText = ref('{}');
+
+            const showImportModal = ref(false);
+            const importText = ref('');
 
             const newCollectionName = ref('');
             const newFieldName = ref('');
             const newFieldType = ref('string');
+
+            let unsubscribeRealtime = null;
 
             const userCollections = computed(() =>
                 collections.value.filter((c) => !c.collection.startsWith('cms_') && !c.meta?.hidden)
@@ -42,6 +53,21 @@
             const systemCollections = computed(() =>
                 collections.value.filter((c) => c.collection.startsWith('cms_'))
             );
+            const editableFields = computed(() =>
+                fields.value.filter((f) => !SYSTEM_SKIP_FIELDS[f.field] && !f.meta?.readonly)
+            );
+            const filteredItems = computed(() => {
+                const q = searchQuery.value.trim().toLowerCase();
+                if (!q) return items.value;
+                return items.value.filter((item) => JSON.stringify(item).toLowerCase().includes(q));
+            });
+
+            function stopRealtime() {
+                if (typeof unsubscribeRealtime === 'function') {
+                    unsubscribeRealtime();
+                    unsubscribeRealtime = null;
+                }
+            }
 
             async function bootstrap() {
                 if (!authenticated.value) return;
@@ -73,13 +99,19 @@
                 activeCollection.value = colName;
                 loading.value = true;
                 errorMsg.value = '';
+                stopRealtime();
                 try {
                     const [flds, res] = await Promise.all([
                         sdk.readFields(colName),
-                        sdk.readItems(colName, { limit: 50 }),
+                        sdk.readItems(colName, { limit: 100 }),
                     ]);
                     fields.value = flds;
                     items.value = res.data || [];
+                    unsubscribeRealtime = sdk.subscribe(colName, () => {
+                        sdk.readItems(colName, { limit: 100 }).then((r) => {
+                            if (activeCollection.value === colName) items.value = r.data || [];
+                        }).catch(() => {});
+                    });
                 } catch (err) {
                     errorMsg.value = err.message || String(err);
                     items.value = [];
@@ -103,6 +135,7 @@
             }
 
             function handleLogout() {
+                stopRealtime();
                 sdk.logout();
                 authenticated.value = false;
             }
@@ -116,38 +149,53 @@
                 else if (mod === 'insights') loadCollectionData('cms_dashboards');
             }
 
-            async function deleteActiveCollection() {
-                if (!activeCollection.value) return;
-                if (!confirm(`Delete collection "${activeCollection.value}" and all its data?`)) return;
-                try {
-                    await sdk.deleteCollection(activeCollection.value);
-                    activeCollection.value = '';
-                    await bootstrap();
-                } catch (err) {
-                    errorMsg.value = err.message;
-                }
-            }
-
             function openCreateItem() {
                 editingItem.value = null;
-                itemJsonText.value = '{\n  \n}';
+                rawJsonMode.value = editableFields.value.length === 0;
+                const blank = {};
+                for (const f of editableFields.value) {
+                    blank[f.field] = f.type === 'bool' ? false : '';
+                }
+                itemForm.value = blank;
+                itemJsonText.value = JSON.stringify(blank, null, 2);
                 showItemModal.value = true;
             }
 
             function openEditItem(item) {
                 editingItem.value = item;
+                rawJsonMode.value = editableFields.value.length === 0;
                 const copy = Object.assign({}, item);
                 delete copy.id;
                 delete copy.created;
                 delete copy.updated;
+                itemForm.value = copy;
                 itemJsonText.value = JSON.stringify(copy, null, 2);
                 showItemModal.value = true;
+            }
+
+            function toggleRawJsonMode() {
+                if (!rawJsonMode.value) {
+                    itemJsonText.value = JSON.stringify(itemForm.value, null, 2);
+                    rawJsonMode.value = true;
+                } else {
+                    try {
+                        itemForm.value = JSON.parse(itemJsonText.value);
+                        rawJsonMode.value = false;
+                    } catch (err) {
+                        errorMsg.value = 'Invalid JSON: ' + err.message;
+                    }
+                }
             }
 
             async function saveItem() {
                 errorMsg.value = '';
                 try {
-                    const payload = JSON.parse(itemJsonText.value);
+                    const payload = rawJsonMode.value ? JSON.parse(itemJsonText.value) : Object.assign({}, itemForm.value);
+                    for (const f of editableFields.value) {
+                        if ((f.type === 'json') && typeof payload[f.field] === 'string' && payload[f.field].trim()) {
+                            try { payload[f.field] = JSON.parse(payload[f.field]); } catch (_) {}
+                        }
+                    }
                     if (editingItem.value) {
                         await sdk.updateItem(activeCollection.value, editingItem.value.id, payload);
                     } else {
@@ -170,11 +218,37 @@
                 }
             }
 
+            async function runImport() {
+                errorMsg.value = '';
+                try {
+                    const trimmed = importText.value.trim();
+                    const payload = trimmed.startsWith('[') ? JSON.parse(trimmed) : { csv: trimmed };
+                    await sdk.importItems(activeCollection.value, payload);
+                    showImportModal.value = false;
+                    importText.value = '';
+                    await loadCollectionData(activeCollection.value);
+                } catch (err) {
+                    errorMsg.value = err.message || 'Import failed';
+                }
+            }
+
             async function createNewCollection() {
                 if (!newCollectionName.value.trim()) return;
                 try {
                     await sdk.createCollection({ collection: newCollectionName.value.trim(), fields: [] });
                     newCollectionName.value = '';
+                    await bootstrap();
+                } catch (err) {
+                    errorMsg.value = err.message;
+                }
+            }
+
+            async function deleteActiveCollection() {
+                if (!activeCollection.value) return;
+                if (!confirm(`Delete collection "${activeCollection.value}" and all its data?`)) return;
+                try {
+                    await sdk.deleteCollection(activeCollection.value);
+                    activeCollection.value = '';
                     await bootstrap();
                 } catch (err) {
                     errorMsg.value = err.message;
@@ -217,10 +291,12 @@
             }
 
             onMounted(bootstrap);
+            onBeforeUnmount(stopRealtime);
 
             return {
                 authenticated,
                 activeModule,
+                settingsTab,
                 loading,
                 errorMsg,
                 loginEmail,
@@ -231,11 +307,18 @@
                 systemCollections,
                 activeCollection,
                 fields,
+                editableFields,
                 items,
+                filteredItems,
+                searchQuery,
                 settings,
                 showItemModal,
+                rawJsonMode,
                 editingItem,
+                itemForm,
                 itemJsonText,
+                showImportModal,
+                importText,
                 newCollectionName,
                 newFieldName,
                 newFieldType,
@@ -245,8 +328,10 @@
                 loadCollectionData,
                 openCreateItem,
                 openEditItem,
+                toggleRawJsonMode,
                 saveItem,
                 removeItem,
+                runImport,
                 createNewCollection,
                 deleteActiveCollection,
                 addNewField,
@@ -261,7 +346,7 @@
             <div v-if="!authenticated" class="flex min-h-screen items-center justify-center p-4">
                 <div class="card w-full max-w-md bg-base-100 shadow-xl">
                     <form class="card-body" @submit.prevent="handleLogin">
-                        <h1 class="card-title text-2xl font-bold">PocketCMS Admin</h1>
+                        <h1 class="card-title text-2xl font-bold">{{ settings.project_name || 'PocketCMS' }} Admin</h1>
                         <p class="text-sm opacity-70">Sign in with your PocketBase account</p>
                         <div v-if="errorMsg" class="alert alert-error text-sm">{{ errorMsg }}</div>
                         <label class="form-control w-full">
@@ -320,11 +405,13 @@
 
                 <!-- Main Workspace -->
                 <main class="flex-1 p-6">
-                    <div class="mb-6 flex items-center justify-between">
+                    <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
                         <div>
                             <h1 class="text-2xl font-bold capitalize">{{ activeModule }} <span v-if="activeCollection" class="text-base font-normal opacity-60">/ {{ activeCollection }}</span></h1>
                         </div>
-                        <div class="flex gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <input v-if="activeModule !== 'settings'" v-model="searchQuery" class="input input-bordered input-sm w-48" placeholder="Filter items..." />
+                            <button v-if="activeCollection && activeModule !== 'settings'" @click="showImportModal = true" class="btn btn-outline btn-sm">Import</button>
                             <a v-if="activeCollection && activeModule !== 'settings'" :href="sdk.getExportUrl(activeCollection)" target="_blank" class="btn btn-outline btn-sm">Export JSON</a>
                             <button v-if="activeCollection && activeModule !== 'settings'" @click="openCreateItem" class="btn btn-primary btn-sm">+ Create Item</button>
                         </div>
@@ -332,9 +419,15 @@
 
                     <div v-if="errorMsg" class="alert alert-error mb-4 text-sm">{{ errorMsg }}</div>
 
-                    <!-- Settings / Data Model -->
-                    <div v-if="activeModule === 'settings'" class="grid gap-6 md:grid-cols-2">
-                        <div class="card bg-base-100 shadow">
+                    <!-- Settings Module -->
+                    <div v-if="activeModule === 'settings'">
+                        <div class="tabs tabs-boxed mb-6 w-fit">
+                            <a :class="['tab', { 'tab-active': settingsTab === 'data-model' }]" @click="settingsTab = 'data-model'">Data Model</a>
+                            <a :class="['tab', { 'tab-active': settingsTab === 'rbac' }]" @click="settingsTab = 'rbac'; loadCollectionData('cms_policies')">Roles & Policies</a>
+                            <a :class="['tab', { 'tab-active': settingsTab === 'project' }]" @click="settingsTab = 'project'">Project Settings</a>
+                        </div>
+
+                        <div v-if="settingsTab === 'data-model'" class="card max-w-2xl bg-base-100 shadow">
                             <div class="card-body">
                                 <h2 class="card-title">Data Model</h2>
                                 <div class="join mb-4">
@@ -360,7 +453,40 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="card bg-base-100 shadow">
+
+                        <div v-else-if="settingsTab === 'rbac'" class="space-y-4">
+                            <div class="flex gap-2">
+                                <button v-for="rc in ['cms_roles', 'cms_policies', 'cms_access', 'cms_permissions']" :key="rc"
+                                    @click="loadCollectionData(rc)"
+                                    :class="['btn btn-xs', activeCollection === rc ? 'btn-primary' : 'btn-outline']">
+                                    {{ rc }}
+                                </button>
+                                <button @click="openCreateItem" class="btn btn-primary btn-xs ml-auto">+ Add {{ activeCollection }}</button>
+                            </div>
+                            <div class="overflow-x-auto rounded-lg bg-base-100 shadow">
+                                <table class="table table-zebra table-sm">
+                                    <thead>
+                                        <tr>
+                                            <th>ID</th>
+                                            <th v-for="f in fields.slice(0, 5)" :key="f.field">{{ f.field }}</th>
+                                            <th class="text-right">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr v-for="item in items" :key="item.id">
+                                            <td class="font-mono text-xs">{{ item.id }}</td>
+                                            <td v-for="f in fields.slice(0, 5)" :key="f.field" class="max-w-xs truncate">{{ item[f.field] }}</td>
+                                            <td class="text-right">
+                                                <button @click="openEditItem(item)" class="btn btn-ghost btn-xs">Edit</button>
+                                                <button @click="removeItem(item.id)" class="btn btn-ghost btn-xs text-error">Delete</button>
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div v-else class="card max-w-lg bg-base-100 shadow">
                             <div class="card-body">
                                 <h2 class="card-title">Project Settings</h2>
                                 <label class="form-control">
@@ -370,6 +496,10 @@
                                 <label class="form-control mt-2">
                                     <span class="label-text">Project Color</span>
                                     <input v-model="settings.project_color" class="input input-bordered input-sm" />
+                                </label>
+                                <label class="form-control mt-2">
+                                    <span class="label-text">Default Language</span>
+                                    <input v-model="settings.default_language" class="input input-bordered input-sm" />
                                 </label>
                                 <button @click="saveProjectSettings" class="btn btn-primary btn-sm mt-4">Save Settings</button>
                             </div>
@@ -387,7 +517,7 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr v-for="item in items" :key="item.id">
+                                <tr v-for="item in filteredItems" :key="item.id">
                                     <td class="font-mono text-xs">{{ item.id }}</td>
                                     <td v-for="f in fields.slice(0, 5)" :key="f.field" class="max-w-xs truncate">
                                         {{ item[f.field] }}
@@ -398,7 +528,7 @@
                                         <button @click="removeItem(item.id)" class="btn btn-ghost btn-xs text-error">Delete</button>
                                     </td>
                                 </tr>
-                                <tr v-if="!loading && items.length === 0">
+                                <tr v-if="!loading && filteredItems.length === 0">
                                     <td :colspan="fields.slice(0, 5).length + 2" class="py-8 text-center opacity-60">No items found</td>
                                 </tr>
                             </tbody>
@@ -407,14 +537,44 @@
                 </main>
             </div>
 
-            <!-- Item Create/Edit Modal -->
+            <!-- Item Create/Edit Modal (Dynamic Form + Raw JSON toggle) -->
             <dialog :class="['modal', { 'modal-open': showItemModal }]">
                 <div class="modal-box max-w-2xl">
-                    <h3 class="text-lg font-bold">{{ editingItem ? 'Edit Item' : 'Create Item' }} ({{ activeCollection }})</h3>
-                    <textarea v-model="itemJsonText" rows="12" class="textarea textarea-bordered mt-4 w-full font-mono text-xs"></textarea>
+                    <div class="flex items-center justify-between">
+                        <h3 class="text-lg font-bold">{{ editingItem ? 'Edit Item' : 'Create Item' }} ({{ activeCollection }})</h3>
+                        <button @click="toggleRawJsonMode" class="btn btn-ghost btn-xs">
+                            {{ rawJsonMode ? 'Form View' : 'Raw JSON' }}
+                        </button>
+                    </div>
+                    <textarea v-if="rawJsonMode" v-model="itemJsonText" rows="12" class="textarea textarea-bordered mt-4 w-full font-mono text-xs"></textarea>
+                    <div v-else class="mt-4 max-h-96 space-y-3 overflow-y-auto pr-1">
+                        <div v-for="f in editableFields" :key="f.field" class="form-control">
+                            <label class="label py-1">
+                                <span class="label-text font-medium">{{ f.field }} <span v-if="f.meta?.required" class="text-error">*</span></span>
+                                <span class="label-text-alt opacity-60">{{ f.type }}</span>
+                            </label>
+                            <input v-if="f.type === 'bool'" v-model="itemForm[f.field]" type="checkbox" class="checkbox checkbox-sm" />
+                            <input v-else-if="f.type === 'number'" v-model.number="itemForm[f.field]" type="number" class="input input-bordered input-sm w-full" />
+                            <input v-else-if="f.type === 'date'" v-model="itemForm[f.field]" type="text" placeholder="YYYY-MM-DD HH:MM:SS" class="input input-bordered input-sm w-full" />
+                            <textarea v-else-if="f.type === 'editor' || f.type === 'json'" v-model="itemForm[f.field]" rows="3" class="textarea textarea-bordered textarea-sm w-full font-mono text-xs"></textarea>
+                            <input v-else v-model="itemForm[f.field]" type="text" class="input input-bordered input-sm w-full" />
+                        </div>
+                    </div>
                     <div class="modal-action">
                         <button @click="showItemModal = false" class="btn btn-ghost btn-sm">Cancel</button>
                         <button @click="saveItem" class="btn btn-primary btn-sm">Save</button>
+                    </div>
+                </div>
+            </dialog>
+
+            <!-- Import CSV / JSON Modal -->
+            <dialog :class="['modal', { 'modal-open': showImportModal }]">
+                <div class="modal-box max-w-xl">
+                    <h3 class="text-lg font-bold">Import CSV or JSON into {{ activeCollection }}</h3>
+                    <textarea v-model="importText" rows="10" class="textarea textarea-bordered mt-4 w-full font-mono text-xs" placeholder="Paste JSON array [...] or CSV with header row"></textarea>
+                    <div class="modal-action">
+                        <button @click="showImportModal = false" class="btn btn-ghost btn-sm">Cancel</button>
+                        <button @click="runImport" class="btn btn-primary btn-sm">Import</button>
                     </div>
                 </div>
             </dialog>

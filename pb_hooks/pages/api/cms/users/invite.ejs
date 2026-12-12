@@ -1,0 +1,44 @@
+<script server>
+    const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
+    const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
+    const { resolveUserAccess } = require(`${__hooks}/lib/cms/permissions.js`)
+    const { getMethod, getAuth, getBody, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+
+    try {
+        if (getMethod(request) !== 'POST') return methodNotAllowed(response)
+        const access = resolveUserAccess(getAuth(request, typeof auth !== 'undefined' ? auth : null))
+        if (!access.adminAccess && !access.isSuperuser) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Admin access required', 403))
+        }
+
+        const body = getBody(request)
+        const email = body && body.email ? String(body.email).trim().toLowerCase() : ''
+        if (!email) {
+            return sendError(response, createCmsError(CMS_ERROR_CODES.INVALID_PAYLOAD, 'Email is required', 400))
+        }
+
+        const usersCol = $app.findCollectionByNameOrId(CMS_COLLECTIONS.USERS)
+        const rec = new Record(usersCol)
+        rec.set('email', email)
+        rec.set('status', 'invited')
+        if (body.role) rec.set('role', body.role)
+        rec.setPassword(body.password || Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2))
+        $app.save(rec)
+
+        try {
+            if (typeof $app.newMailClient === 'function') {
+                const msg = new MailerMessage({
+                    from: { address: 'noreply@pocketcms.local', name: 'PocketCMS' },
+                    to: [{ address: email }],
+                    subject: 'You have been invited to PocketCMS',
+                    html: `<p>You have been invited to PocketCMS. Visit <a href="${body.invite_url || '/admin'}">/admin</a> to sign in.</p>`,
+                })
+                $app.newMailClient().send(msg)
+            }
+        } catch (_) {}
+
+        response.json(200, { data: recordToObj(rec) })
+    } catch (err) {
+        sendError(response, err)
+    }
+</script>

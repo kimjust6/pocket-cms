@@ -371,6 +371,33 @@ function diffSchema(targetSnapshot, app) {
     };
 }
 
+/**
+ * Apply a schema snapshot (creating missing collections/fields).
+ */
+function applySchemaSnapshot(targetSnapshot, app) {
+    const pb = app || $app;
+    const current = snapshotSchema(pb);
+    const existingCols = {};
+    for (let i = 0; i < current.collections.length; i++) {
+        existingCols[current.collections[i].collection] = true;
+    }
+
+    const targetCols = (targetSnapshot && targetSnapshot.collections) || [];
+    const targetFields = (targetSnapshot && targetSnapshot.fields) || [];
+    const applied = { collectionsCreated: [], fieldsCreated: [] };
+
+    for (let i = 0; i < targetCols.length; i++) {
+        const c = targetCols[i];
+        if (!c || !c.collection || existingCols[c.collection] || c.collection.startsWith('_')) continue;
+        const colFields = targetFields.filter((f) => f.collection === c.collection && f.field !== 'id');
+        createCollection({ collection: c.collection, meta: c.meta || {}, fields: colFields }, pb);
+        existingCols[c.collection] = true;
+        applied.collectionsCreated.push(c.collection);
+    }
+
+    return applied;
+}
+
 module.exports = {
     listCollections,
     createCollection,
@@ -381,4 +408,5 @@ module.exports = {
     deleteField,
     snapshotSchema,
     diffSchema,
+    applySchemaSnapshot,
 };

@@ -1,7 +1,10 @@
 /// <reference path="../pb_data/types.d.ts" />
 migrate((app) => {
   const ensureCollection = (def) => {
-    const existing = app.findCollectionByNameOrId(def.name);
+    let existing = null;
+    try {
+      existing = app.findCollectionByNameOrId(def.name);
+    } catch (_) {}
     if (existing) return existing;
     const col = new Collection(def);
     app.save(col);
@@ -62,7 +65,10 @@ migrate((app) => {
   });
 
   // 3. Extend users auth collection with Directus profile & RBAC fields
-  const usersCol = app.findCollectionByNameOrId("users");
+  let usersCol = null;
+  try {
+    usersCol = app.findCollectionByNameOrId("users");
+  } catch (_) {}
   if (usersCol) {
     const userFields = [
       { name: "first_name", type: "text" },
@@ -619,9 +625,11 @@ migrate((app) => {
     "cms_roles",
   ];
   for (const name of names) {
-    const col = app.findCollectionByNameOrId(name);
-    if (col) {
-      app.delete(col);
-    }
+    try {
+      const col = app.findCollectionByNameOrId(name);
+      if (col) {
+        app.delete(col);
+      }
+    } catch (_) {}
   }
 });

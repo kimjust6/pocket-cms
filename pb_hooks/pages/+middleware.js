@@ -38,11 +38,12 @@ module.exports = function (api) {
             api.response.header('Cache-Control', 'no-cache, private, must-revalidate');
             api.response.header('Vary', 'Cookie');
             api.response.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+            const isAdmin = pathname === '/admin' || pathname.startsWith('/admin/');
             api.response.header(
                 'Content-Security-Policy',
                 [
                     "default-src 'self'",
-                    "script-src 'self' 'unsafe-inline' https://*.youtube.com https://youtube.com https://*.ytimg.com https://www.googletagmanager.com https://www.google.com https://cdnjs.cloudflare.com",
+                    `script-src 'self' 'unsafe-inline'${isAdmin ? " 'unsafe-eval'" : ''} https://*.youtube.com https://youtube.com https://*.ytimg.com https://www.googletagmanager.com https://www.google.com https://cdnjs.cloudflare.com`,
                     "frame-src 'self' https://*.youtube.com https://youtube.com https://*.youtube-nocookie.com",
                     "frame-ancestors 'self'",
                     "img-src 'self' data: blob: https://*.ytimg.com https://*.youtube.com https://*.ggpht.com https://www.google.com https://www.googletagmanager.com",

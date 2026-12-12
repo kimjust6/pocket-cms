@@ -2,7 +2,7 @@
     const { CMS_COLLECTIONS, CMS_ERROR_CODES } = require(`${__hooks}/lib/cms/constants.js`)
     const { createCmsError } = require(`${__hooks}/lib/cms/errors.js`)
     const { checkCollectionPermission, applyFieldAllowlist } = require(`${__hooks}/lib/cms/permissions.js`)
-    const { getMethod, getAuth, getBody, recordToObj, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
+    const { getMethod, getAuth, getBody, recordToObj, parseQueryOptions, sendError, methodNotAllowed } = require(`${__hooks}/lib/cms/pocketpages-bridge.js`)
 
     const RESOURCE_MAP = {
         roles: CMS_COLLECTIONS.ROLES,
@@ -35,6 +35,31 @@
     const method = getMethod(request)
     const authRecord = getAuth(request, typeof auth !== 'undefined' ? auth : null)
     try {
+        if (!params.id) {
+            if (method === 'GET') {
+                const perm = checkCollectionPermission(authRecord, colName, 'read')
+                if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+                const opts = parseQueryOptions(params, perm.filterExpr)
+                const recs = $app.findRecordsByFilter(colName, opts.filter, opts.sort, opts.limit, opts.offset) || []
+                return response.json(200, { data: recs.map((r) => applyFieldAllowlist(recordToObj(r), perm.fields)) })
+            }
+            if (method === 'POST') {
+                const perm = checkCollectionPermission(authRecord, colName, 'create')
+                if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
+                const col = $app.findCollectionByNameOrId(colName)
+                const body = getBody(request)
+                const rec = new Record(col)
+                const keys = Object.keys(body)
+                for (let k = 0; k < keys.length; k++) {
+                    if (keys[k] === 'id') continue
+                    rec.set(keys[k], body[keys[k]])
+                }
+                $app.save(rec)
+                return response.json(200, { data: recordToObj(rec) })
+            }
+            return methodNotAllowed(response)
+        }
+
         if (method === 'GET') {
             const perm = checkCollectionPermission(authRecord, colName, 'read')
             if (!perm.allowed) return sendError(response, createCmsError(CMS_ERROR_CODES.FORBIDDEN, 'Forbidden', 403))
